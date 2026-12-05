@@ -26,6 +26,48 @@ export function imageTypeOf(bytes: Uint8Array): string | null {
   return null;
 }
 
+/** An upload filename as one encoded path segment, or null if it would escape the uploads path. */
+function uploadFilename(raw: string): string | null {
+  let name: string;
+  try {
+    name = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+    return null;
+  }
+  return encodeURIComponent(name);
+}
+
+/** Reads at most `limit` bytes of a body; null if it is larger. */
+export async function readLimited(response: Response, limit: number): Promise<Buffer | null> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) {
+    return Buffer.alloc(0);
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 export function uploadApiPath(src: string, host: string): string | null {
   let url: URL;
   try {
@@ -38,11 +80,13 @@ export function uploadApiPath(src: string, host: string): string | null {
   }
   const byId = url.pathname.match(/^\/-\/project\/(\d+)\/uploads\/([0-9a-f]{16,64})\/([^/]+)$/);
   if (byId) {
-    return `/projects/${byId[1]}/uploads/${byId[2]}/${byId[3]}`;
+    const name = uploadFilename(byId[3]!);
+    return name ? `/projects/${byId[1]}/uploads/${byId[2]}/${name}` : null;
   }
   const byPath = url.pathname.match(/^\/(.+?)\/uploads\/([0-9a-f]{16,64})\/([^/]+)$/);
   if (byPath && !byPath[1]!.startsWith("-/")) {
-    return `/projects/${encodeURIComponent(byPath[1]!)}/uploads/${byPath[2]}/${byPath[3]}`;
+    const name = uploadFilename(byPath[3]!);
+    return name ? `/projects/${encodeURIComponent(byPath[1]!)}/uploads/${byPath[2]}/${name}` : null;
   }
   return null;
 }
@@ -63,9 +107,9 @@ export async function fetchImage(
   if (!response.ok) {
     throw new Error(`GitLab returned ${response.status} for the image ${src}.`);
   }
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const type = imageTypeOf(bytes);
-  if (!type || bytes.length > MAX_IMAGE_BYTES) {
+  const bytes = await readLimited(response, MAX_IMAGE_BYTES);
+  const type = bytes ? imageTypeOf(bytes) : null;
+  if (!bytes || !type) {
     return null;
   }
   return `data:${type};base64,${bytes.toString("base64")}`;

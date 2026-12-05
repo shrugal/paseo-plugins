@@ -4,7 +4,7 @@ import { GitLabClient } from "../server/router/gitlab-client.js";
 import { SubscriptionRegistry } from "../server/router/subscriptions.js";
 import { McpServer } from "../server/router/mcp.js";
 import { GitLabSnapshot } from "../server/router/snapshot.js";
-import { loadConfig, saveConfig, getConfigPath } from "../server/router/config.js";
+import { loadConfig, saveConfig, getConfigPath, redactConfig } from "../server/router/config.js";
 import path from "node:path";
 import os from "node:os";
 import fs from "node:fs";
@@ -32,6 +32,12 @@ function parseFlags(rawArgs) {
   }
 
   return { flags, positional };
+}
+
+/** Splits "key=value" on the first "=", so values may contain "=". */
+function splitAssignment(item) {
+  const index = item.indexOf("=");
+  return index > 0 ? [item.slice(0, index), item.slice(index + 1)] : [null, undefined];
 }
 
 function printHelp() {
@@ -433,8 +439,8 @@ async function main() {
 
         const params = {};
         for (let i = 1; i < positional.length; i++) {
-          const [k, v] = positional[i].split("=");
-          if (k && v !== undefined) params[k] = v;
+          const [k, v] = splitAssignment(positional[i]);
+          if (k) params[k] = v;
         }
         for (const [k, v] of Object.entries(flags)) {
           params[k] = v;
@@ -448,19 +454,19 @@ async function main() {
 
       case "config": {
         if (positional.length === 0 && Object.keys(flags).length === 0) {
-          console.log(JSON.stringify(loadConfig(), null, 2));
+          console.log(JSON.stringify(redactConfig(loadConfig()), null, 2));
         } else {
           const updates = {};
           for (const item of positional) {
-            const [k, v] = item.split("=");
-            if (k && v !== undefined) updates[k] = v;
+            const [k, v] = splitAssignment(item);
+            if (k) updates[k] = v;
           }
           for (const [k, v] of Object.entries(flags)) {
             updates[k] = v;
           }
           const saved = saveConfig(updates);
           console.log("Updated configuration:");
-          console.log(JSON.stringify(saved, null, 2));
+          console.log(JSON.stringify(redactConfig(saved), null, 2));
         }
         break;
       }

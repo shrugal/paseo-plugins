@@ -202,6 +202,38 @@ describe("uploadApiPath", () => {
   });
 });
 
+describe("image proxy limits", () => {
+  it("rejects upload filenames that would leave the uploads path", () => {
+    for (const name of ["%2e%2e", "%2E%2E", ".", "a%2Fb", "a%5Cb", "%E0%A4%A"]) {
+      assert.equal(uploadApiPath(`/-/project/1/uploads/0123456789abcdef/${name}`, HOST), null, name);
+    }
+    assert.equal(
+      uploadApiPath("/-/project/1/uploads/0123456789abcdef/my%20shot.png", HOST),
+      "/projects/1/uploads/0123456789abcdef/my%20shot.png",
+    );
+  });
+
+  it("stops reading an image larger than 5 MB", async () => {
+    const src = "/-/project/1/uploads/0123456789abcdef/a.png";
+    const big = new Uint8Array(5 * 1024 * 1024 + 1);
+    big.set([0x89, 0x50, 0x4e, 0x47]);
+    const streamed = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(big);
+        controller.close();
+      },
+    });
+    for (const body of [big, streamed]) {
+      const result = await fetchImage(
+        { host: HOST, token: "t" },
+        src,
+        (async () => new Response(body as BodyInit)) as unknown as typeof fetch,
+      );
+      assert.equal(result, null);
+    }
+  });
+});
+
 describe("client helpers", () => {
   it("lets only http, https and mailto links through", () => {
     assert.equal(safeUrl("/u/someone", HOST), `${HOST}/u/someone`);

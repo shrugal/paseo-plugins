@@ -88,13 +88,29 @@ function positiveInt(raw: string | null): string | null {
   return raw && /^\d{1,5}$/.test(raw) ? raw : null;
 }
 
-function cleanImage(source: Element, options: SanitizeOptions): HTMLImageElement | null {
+/**
+ * Images on other hosts are shown as a link instead of being loaded: loading them would let anyone
+ * who can comment learn the viewer's IP address and when they read the note.
+ */
+function externalImageLink(url: string, alt: string | null): HTMLAnchorElement {
+  const link = document.createElement("a");
+  link.setAttribute("href", url);
+  link.setAttribute("data-external", "true");
+  link.setAttribute("title", url);
+  link.textContent = `[image: ${alt?.trim() || new URL(url).hostname}]`;
+  return link;
+}
+
+function cleanImage(source: Element, options: SanitizeOptions): Element | null {
   const url = safeUrl(source.getAttribute("data-src") ?? source.getAttribute("src"), options.host);
   if (!url || url.startsWith("mailto:")) {
     return null;
   }
-  const image = document.createElement("img");
   const alt = source.getAttribute("alt");
+  if (new URL(url).origin !== options.host) {
+    return externalImageLink(url, alt);
+  }
+  const image = document.createElement("img");
   if (alt) {
     image.alt = alt;
   }
@@ -106,11 +122,7 @@ function cleanImage(source: Element, options: SanitizeOptions): HTMLImageElement
   }
   image.referrerPolicy = "no-referrer";
   image.loading = "lazy";
-  if (new URL(url).origin === options.host) {
-    options.loadImage(url, image);
-  } else {
-    image.src = url;
-  }
+  options.loadImage(url, image);
   return image;
 }
 

@@ -191,12 +191,20 @@ export class McpServer {
       },
       {
         name: "gitlab_api_call",
-        description: "Call any GitLab REST API v4 endpoint directly.",
+        description:
+          "Call a GitLab REST API v4 endpoint on the configured GitLab host. Pass a path relative to /api/v4; URLs on other hosts are rejected.",
         inputSchema: {
           type: "object",
           properties: {
-            endpoint: { type: "string", description: "API endpoint (e.g. projects/123/merge_requests)" },
-            method: { type: "string", description: "HTTP method (GET, POST, PUT, DELETE, default GET)" },
+            endpoint: {
+              type: "string",
+              description: "API path relative to /api/v4 (e.g. projects/123/merge_requests)",
+            },
+            method: {
+              type: "string",
+              enum: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+              description: "HTTP method (default GET)",
+            },
             params: { type: "object", description: "Query parameters" },
             body: { type: "object", description: "Request body" },
           },

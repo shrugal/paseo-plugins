@@ -1,10 +1,23 @@
 import { loadConfig } from "./config.js";
 
+const REQUEST_TIMEOUT_MS = 30_000;
+const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+const MAX_REDIRECTS = 3;
+const ABSOLUTE_URL = /^[a-z][a-z0-9+.-]*:/i;
+
 export class GitLabClient {
-  constructor(config = loadConfig()) {
+  constructor(config) {
+    // Without an explicit config the client re-reads it while it has no token, so a router started
+    // before the user connects picks the account up once they do.
+    this.autoConfig = config === undefined;
+    this.applyConfig(config ?? loadConfig());
+  }
+
+  applyConfig(config) {
     this.config = config;
     this.host = config.host.replace(/\/+$/, "");
     this.token = config.token;
+    this.configError = config.configError || null;
     this.defaultProjectId = config.defaultProjectId || null;
   }
 
@@ -19,30 +32,57 @@ export class GitLabClient {
   }
 
   ensureAuth() {
+    if (!this.token && this.autoConfig) {
+      this.applyConfig(loadConfig());
+    }
+    if (this.configError) {
+      throw new Error(this.configError);
+    }
     if (!this.token) {
       throw new Error(
-        "GitLab token is not configured. Set GITLAB_TOKEN or add it to macOS Keychain (service: paseo-gitlab).",
+        "GitLab token is not configured. Connect in Settings → GitLab, set GITLAB_TOKEN, or add it to the macOS Keychain (service: paseo-gitlab).",
       );
     }
+  }
+
+  /** Resolves an endpoint to a URL on the configured host. The token must never leave that host. */
+  resolveUrl(endpoint) {
+    const base = new URL(`${this.host}/api/v4/`);
+    const value = String(endpoint);
+    if (ABSOLUTE_URL.test(value) || value.startsWith("//")) {
+      let url;
+      try {
+        url = new URL(value, base);
+      } catch {
+        throw new Error(`Invalid GitLab API URL: ${value}`);
+      }
+      if (url.origin !== base.origin) {
+        throw new Error(
+          `Refusing to send the GitLab token to ${url.origin}: only ${base.origin} is allowed.`,
+        );
+      }
+      return url;
+    }
+    const url = new URL(value.replace(/^\/+/, ""), base);
+    if (url.origin !== base.origin) {
+      throw new Error(`Refusing to send the GitLab token to ${url.origin}: only ${base.origin} is allowed.`);
+    }
+    return url;
   }
 
   async request(endpoint, { method = "GET", body = null, params = {} } = {}) {
     this.ensureAuth();
 
-    let urlStr = endpoint.startsWith("http")
-      ? endpoint
-      : `${this.host}/api/v4/${endpoint.replace(/^\/+/, "")}`;
-
-    const query = new URLSearchParams();
-    for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined && value !== null) {
-        query.set(key, String(value));
-      }
+    const verb = String(method).toUpperCase();
+    if (!METHODS.has(verb)) {
+      throw new Error(`Unsupported HTTP method: ${method}`);
     }
 
-    const queryString = query.toString();
-    if (queryString) {
-      urlStr += (urlStr.includes("?") ? "&" : "?") + queryString;
+    const url = this.resolveUrl(endpoint);
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null) {
+        url.searchParams.set(key, String(value));
+      }
     }
 
     const headers = {
@@ -54,11 +94,25 @@ export class GitLabClient {
       headers["Content-Type"] = "application/json";
     }
 
-    const res = await fetch(urlStr, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    // Redirects are followed by hand: fetch keeps custom headers such as PRIVATE-TOKEN on a
+    // cross-origin redirect, so each hop is checked against the configured host first.
+    let target = url;
+    let res;
+    for (let hop = 0; ; hop++) {
+      res = await fetch(target, {
+        method: verb,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        redirect: "manual",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+      if (!location) break;
+      if (hop >= MAX_REDIRECTS) {
+        throw new Error(`GitLab API error: too many redirects for ${url.pathname}`);
+      }
+      target = this.resolveUrl(new URL(location, target).href);
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");

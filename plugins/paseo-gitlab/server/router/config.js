@@ -5,25 +5,77 @@ import { execFileSync } from "node:child_process";
 
 const CONFIG_DIR = path.join(os.homedir(), ".config", "gitlab-router");
 const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
+const DEFAULT_HOST = "https://gitlab.com";
 
 export function getConfigPath() {
   return CONFIG_FILE;
 }
 
 export function ensureConfigDir() {
-  if (!fs.existsSync(CONFIG_DIR)) {
-    fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+}
+
+/** Where the plugin UI keeps its accounts and, off macOS, its tokens (see server/state.ts). */
+function pluginStateDir() {
+  const base = process.env.XDG_STATE_HOME?.trim() || path.join(os.homedir(), ".local", "state");
+  return path.join(base, "paseo-gitlab");
+}
+
+function readJson(file) {
+  let content;
+  try {
+    content = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return undefined;
+    throw err;
+  }
+  try {
+    return JSON.parse(content);
+  } catch (err) {
+    throw new Error(`${file} is not valid JSON: ${err.message}`);
   }
 }
 
-function getTokenFromKeychain(host) {
+/** The host the plugin UI is connected to, if any. */
+function pluginActiveHost() {
+  const accounts = readJson(path.join(pluginStateDir(), "config.json"));
+  if (!accounts) return null;
+  const hosts = Array.isArray(accounts.hosts)
+    ? accounts.hosts.filter((host) => typeof host === "string")
+    : typeof accounts.host === "string"
+      ? [accounts.host]
+      : [];
+  return typeof accounts.active === "string" && hosts.includes(accounts.active)
+    ? accounts.active
+    : (hosts[0] ?? null);
+}
+
+/** Only https hosts: the token travels in every request. Returns the origin. */
+export function normalizeHost(input) {
+  const raw = String(input).trim();
+  let url;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    throw new Error(`"${raw}" is not a valid GitLab address.`);
+  }
+  if (url.protocol !== "https:") {
+    throw new Error(`The GitLab address must use https:// (got ${url.protocol}//${url.host}).`);
+  }
+  return url.origin;
+}
+
+function getTokenFromKeychain(account) {
   if (process.platform !== "darwin") return null;
-  const cleanHost = host.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   try {
     const token = execFileSync(
       "security",
-      ["find-generic-password", "-a", cleanHost, "-s", "paseo-gitlab", "-w"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 },
+      ["find-generic-password", "-a", account, "-s", "paseo-gitlab", "-w"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 3000,
+      },
     ).trim();
     return token || null;
   } catch (err) {
@@ -33,42 +85,70 @@ function getTokenFromKeychain(host) {
   }
 }
 
-export function loadConfig() {
-  ensureConfigDir();
-  let fileConfig = {};
+/** The token file the plugin UI writes off macOS (see fileStore in server/secrets.ts). */
+function getTokenFromPluginFile(account) {
+  const file = path.join(pluginStateDir(), `token-${account.replace(/[^A-Za-z0-9.-]/g, "_")}`);
+  try {
+    return fs.readFileSync(file, "utf8").trim() || null;
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
 
-  if (fs.existsSync(CONFIG_FILE)) {
-    const content = fs.readFileSync(CONFIG_FILE, "utf8");
-    try {
-      fileConfig = JSON.parse(content);
-    } catch (err) {
-      throw new Error(`${CONFIG_FILE} is not valid JSON: ${err.message}`);
-    }
+/**
+ * Precedence for each value: environment variable, then ~/.config/gitlab-router/config.json, then
+ * the account the plugin UI is connected to. An invalid host does not throw here; it is reported as
+ * `configError` and every API request fails with it.
+ */
+export function loadConfig() {
+  const fileConfig = readJson(CONFIG_FILE) ?? {};
+
+  let host = DEFAULT_HOST;
+  let configError = null;
+  try {
+    host = normalizeHost(process.env.GITLAB_HOST || fileConfig.host || pluginActiveHost() || DEFAULT_HOST);
+  } catch (err) {
+    configError = err.message;
   }
 
-  const host = process.env.GITLAB_HOST || fileConfig.host || "https://gitlab.com";
-
-  const normalizedHost = host.startsWith("http") ? host : `https://${host}`;
-
-  const token = process.env.GITLAB_TOKEN || fileConfig.token || getTokenFromKeychain(normalizedHost) || null;
+  let token = null;
+  if (!configError) {
+    const account = new URL(host).host;
+    token =
+      process.env.GITLAB_TOKEN ||
+      fileConfig.token ||
+      getTokenFromKeychain(account) ||
+      getTokenFromPluginFile(account) ||
+      null;
+  }
 
   return {
-    host: normalizedHost,
+    ...fileConfig,
+    host,
     token,
+    configError,
     defaultProjectId: process.env.GITLAB_PROJECT_ID
       ? Number(process.env.GITLAB_PROJECT_ID)
       : fileConfig.defaultProjectId || null,
     coordinatorAgentId: fileConfig.coordinatorAgentId || null,
     paseoBin: process.env.PASEO_BIN || fileConfig.paseoBin || "paseo",
     pollIntervalSeconds: fileConfig.pollIntervalSeconds || 120,
-    ...fileConfig,
   };
+}
+
+/** A copy of a config that is safe to print. */
+export function redactConfig(config) {
+  return { ...config, token: config.token ? "<redacted>" : null };
 }
 
 export function saveConfig(updates) {
   ensureConfigDir();
-  const current = fs.existsSync(CONFIG_FILE) ? JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) : {};
+  const current = readJson(CONFIG_FILE) ?? {};
   const merged = { ...current, ...updates };
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(merged, null, 2), "utf8");
+  if (typeof merged.host === "string") merged.host = normalizeHost(merged.host);
+  const temporary = `${CONFIG_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(merged, null, 2), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(temporary, CONFIG_FILE);
   return merged;
 }
