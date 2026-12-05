@@ -22,7 +22,7 @@ import {
 } from "../../shared/contract";
 import { cronError } from "../../shared/cron";
 import { featureSettings, type FeatureValues } from "../../shared/features";
-import { applyExplorerSetting } from "../plugin-client";
+import { applyExplorerSetting, notifyAccountsChanged } from "../plugin-client";
 import { STATUS_KEY } from "./queries";
 import { useStyles, type Styles } from "./styles";
 
@@ -311,6 +311,7 @@ export function GitLabSettings({ theme }: PluginSurfaceProps) {
     void queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY });
     void queryClient.invalidateQueries({ queryKey: ["gitlab"] });
     refreshAccountCaches();
+    notifyAccountsChanged();
   };
   const connect = useMutation({
     mutationFn: connectRpc,

@@ -1,7 +1,7 @@
 import type { PluginCleanup } from "@getpaseo/plugin";
 import type { PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
-import { authStatusRpc, clientLogRpc, listsRpc, type Lists } from "../shared/contract";
-import { PANEL_ID } from "./plugin-client";
+import { accountsRpc, authStatusRpc, clientLogRpc, listsRpc, type Lists } from "../shared/contract";
+import { onAccountsChanged, PANEL_ID } from "./plugin-client";
 
 const WORKSPACE_PAGE_LIMIT = 200;
 const REFRESH_INTERVAL_MS = 60_000;
@@ -29,8 +29,21 @@ export function badgeFor(lists: Lists | null): Badge {
   return { label, title: parts.length ? `GitLab — ${parts.join(", ")}` : "GitLab" };
 }
 
+interface WorkspaceCheckout {
+  id: string;
+  projectKind: string;
+  projectRootPath: string;
+  workspaceDirectory?: string;
+}
+
+export function checkoutDirectory(workspace: WorkspaceCheckout): string | null {
+  return workspace.projectKind === "git" ? (workspace.workspaceDirectory ?? workspace.projectRootPath) : null;
+}
+
 export function startHeaderButtons(client: PluginClientContext, icon: string): PluginCleanup {
   const buttons = new Map<string, PluginButtonRegistration>();
+  const directories = new Map<string, string>();
+  const gitlabCheckouts = new Map<string, boolean>();
   let badge: Badge = badgeFor(null);
   let stopped = false;
 
@@ -68,6 +81,49 @@ export function startHeaderButtons(client: PluginClientContext, icon: string): P
     buttons.delete(workspaceId);
   }
 
+  async function isGitLabCheckout(directory: string): Promise<boolean> {
+    const known = gitlabCheckouts.get(directory);
+    if (known !== undefined) {
+      return known;
+    }
+    const { forDirectory } = await client.rpc(accountsRpc, { directory });
+    gitlabCheckouts.set(directory, forDirectory !== null);
+    return forDirectory !== null;
+  }
+
+  function place(workspaceId: string, directory: string): void {
+    isGitLabCheckout(directory)
+      .then((gitlab) => {
+        if (stopped || directories.get(workspaceId) !== directory) {
+          return;
+        }
+        if (gitlab) {
+          add(workspaceId);
+        } else {
+          remove(workspaceId);
+        }
+      })
+      .catch((error: unknown) => {
+        report(`header button for ${workspaceId}: ${error instanceof Error ? error.message : String(error)}`);
+      });
+  }
+
+  function track(workspace: WorkspaceCheckout): void {
+    const directory = checkoutDirectory(workspace);
+    if (!directory) {
+      directories.delete(workspace.id);
+      remove(workspace.id);
+      return;
+    }
+    directories.set(workspace.id, directory);
+    place(workspace.id, directory);
+  }
+
+  function forget(workspaceId: string): void {
+    directories.delete(workspaceId);
+    remove(workspaceId);
+  }
+
   function applyBadge(next: Badge): void {
     const hadLabel = badge.label !== undefined;
     badge = next;
@@ -92,9 +148,15 @@ export function startHeaderButtons(client: PluginClientContext, icon: string): P
 
   const unsubscribe = client.paseo.workspaces.subscribe((update) => {
     if (update.kind === "upsert") {
-      add(update.workspace.id);
+      track(update.workspace);
     } else {
-      remove(update.id);
+      forget(update.id);
+    }
+  });
+  const stopWatchingAccounts = onAccountsChanged(() => {
+    gitlabCheckouts.clear();
+    for (const [workspaceId, directory] of directories) {
+      place(workspaceId, directory);
     }
   });
 
@@ -102,7 +164,7 @@ export function startHeaderButtons(client: PluginClientContext, icon: string): P
     .list({ page: { limit: WORKSPACE_PAGE_LIMIT }, subscribe: {} })
     .then((result) => {
       for (const workspace of result.entries) {
-        add(workspace.id);
+        track(workspace);
       }
     })
     .catch((error: unknown) => {
@@ -118,6 +180,7 @@ export function startHeaderButtons(client: PluginClientContext, icon: string): P
     stopped = true;
     clearInterval(timer);
     unsubscribe();
+    stopWatchingAccounts();
     for (const button of buttons.values()) {
       button.remove();
     }

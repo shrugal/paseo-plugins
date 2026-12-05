@@ -1,10 +1,12 @@
 import { settingsRpc, type PluginCleanup } from "@getpaseo/plugin";
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginWorkspacePanelContribution } from "@getpaseo/plugin/client";
 import { startHeaderButtons } from "./client/header-buttons";
 import {
   BOARD_PANEL_ID,
   DIFF_PANEL_ID,
   ITEM_PANEL_ID,
+  ITEM_PANEL_PARAMS,
+  onAccountsChanged,
   PANEL_ID,
   REPO_PANEL_ID,
   SETTINGS_ID,
@@ -17,7 +19,7 @@ import { ItemPanel } from "./client/ui/item-panel";
 import { GitLabPanel } from "./client/ui/panel";
 import { RepositoryPanel } from "./client/ui/repo-panel";
 import { GitLabSettings } from "./client/ui/settings";
-import { attachmentSearchRpc } from "./shared/contract";
+import { accountsRpc, attachmentSearchRpc } from "./shared/contract";
 import { featureSettings } from "./shared/features";
 
 const ICON = "GitMerge";
@@ -62,8 +64,9 @@ function registerExplorer(client: PluginClientContext): PluginCleanup[] {
       icon: "SquareArrowOutUpRight",
       context: "workspace",
       locations: ["workspace"],
+      params: ITEM_PANEL_PARAMS,
       Component: ItemPanel,
-    }),
+    } as PluginWorkspacePanelContribution),
     client.addCommandCenterItem({
       id: "open-gitlab",
       title: "Open GitLab",
@@ -103,7 +106,13 @@ function registerExplorer(client: PluginClientContext): PluginCleanup[] {
 export default function contribute(client: PluginClientContext) {
   setPluginClient(client);
   let explorerRemovers: PluginCleanup[] | null = null;
-  const setExplorerEnabled = (enabled: boolean) => {
+  let explorerOn: boolean | null = null;
+  let connected: boolean | null = null;
+  const apply = () => {
+    if (explorerOn === null || connected === null) {
+      return;
+    }
+    const enabled = explorerOn && connected;
     if (enabled && !explorerRemovers) {
       explorerRemovers = registerExplorer(client);
     } else if (!enabled && explorerRemovers) {
@@ -111,7 +120,22 @@ export default function contribute(client: PluginClientContext) {
       explorerRemovers = null;
     }
   };
+  const setExplorerEnabled = (enabled: boolean) => {
+    explorerOn = enabled;
+    apply();
+  };
+  const readConnected = () =>
+    client
+      .rpc(accountsRpc, {})
+      .then((accounts) => accounts.hosts.length > 0)
+      .catch(() => true)
+      .then((next) => {
+        connected = next;
+        apply();
+      });
   setExplorerToggle(setExplorerEnabled);
+  const stopWatchingAccounts = onAccountsChanged(() => void readConnected());
+  void readConnected();
   const removeSettingsScreen = client.addSettingsScreen({
     id: SETTINGS_ID,
     title: "GitLab",
@@ -128,6 +152,7 @@ export default function contribute(client: PluginClientContext) {
     .catch(() => setExplorerEnabled(true));
 
   return () => {
+    stopWatchingAccounts();
     setExplorerEnabled(false);
     setExplorerToggle(null);
     removeSettingsScreen();

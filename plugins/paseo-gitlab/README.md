@@ -92,8 +92,10 @@ screenshots below were produced.
 ## The panel
 
 The GitLab panel opens in the explorer sidebar (and can be moved to the main area).
-Its header button, in every workspace, carries a badge counting what is waiting on
-you — review requests, to-dos, and a mark when one of your MRs has a failed pipeline.
+Its header button, in every workspace whose `origin` points at a connected GitLab, carries a
+badge counting what is waiting on you — review requests, to-dos, and a mark when one of your
+MRs has a failed pipeline. Until a GitLab is connected, the plugin adds no panels, header
+button or commands; only **Settings → GitLab** is there.
 
 Five tabs, each with a count:
 
@@ -199,6 +201,9 @@ hard to undo:
 The project's issue boards in the main area, the way GitLab shows them. Open it from the board icon
 in the panel header, the **+** menu of the workspace tabs, or Cmd+K **GitLab issue board**.
 
+- **Project**: the project name opens a list of the other projects in the same group, so you
+  can show another project's board from this workspace. The choice is remembered on this device
+  for the workspace's project; the first entry switches back.
 - **Boards**: the switcher next to the project lists every board; create a new one, rename or
   delete the current one. The choice is remembered per project.
 - **Columns**: Open, one per label list, and Closed (folded by default, as in GitLab). Each shows its
