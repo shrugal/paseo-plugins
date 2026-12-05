@@ -16,12 +16,13 @@ export default function contribute(server: PluginServerContext) {
   void settings.read().then(apply, (error: unknown) => console.error("[Quick Chat] could not read preferences", error));
   const stopSettings = settings.subscribe(apply);
 
-  // Chats start in Paseo's own new-agent tab, so the "no project" note is added here, whatever
-  // provider or model was picked.
-  server.addHook("agent.create.before", async ({ request }) => {
-    if (!current.noProjectNote) return undefined;
-    const config = chats.withSystemPrompt(request.config);
-    return config ? { ...request, config } : undefined;
+  // Added each time a chat's session opens, through Paseo's own instructions for plugins, so it
+  // isn't saved on the agent: turning the preference off applies to existing chats too, and it
+  // reaches resumed sessions and chats switched to another provider.
+  server.addHook("agent.open.before", async ({ request }) => {
+    const note = current.noProjectNote ? chats.noteFor(request.cwd) : null;
+    if (!note) return undefined;
+    return { ...request, appendSystemPrompt: [...(request.appendSystemPrompt ?? []), note] };
   });
 
   server.handle(openChats, async (_input, { paseo }) => ({ workspaceId: await chats.openWorkspace(paseo), directory: chats.directory }));

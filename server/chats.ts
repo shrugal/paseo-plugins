@@ -85,13 +85,11 @@ export class Chats {
   }
 
   /** Adds the "no project" note to an agent started in the chats folder. */
-  withSystemPrompt<Config extends { cwd: string; systemPrompt?: string }>(config: Config): Config | null {
-    if (!this.isChat(config.cwd) || config.systemPrompt?.includes(SYSTEM_PROMPT)) return null;
-    this.log(`Added the no-project note to a new chat in ${config.cwd}`);
-    return { ...config, systemPrompt: config.systemPrompt?.trim() ? `${config.systemPrompt.trim()}
-
-${SYSTEM_PROMPT}` : SYSTEM_PROMPT };
+  /** The no-project note for a session opening in the chats folder, or null anywhere else. */
+  noteFor(cwd: string): string | null {
+    return this.isChat(cwd) ? SYSTEM_PROMPT : null;
   }
+
 
   async projects(paseo: PaseoApi): Promise<ProjectChoice[]> {
     return (await listWorkspaces(paseo))

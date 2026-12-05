@@ -185,12 +185,11 @@ describe("the chats workspace", () => {
 });
 
 describe("the no-project note", () => {
-  it("is added once to agents in the chats folder, keeping any existing prompt, and nowhere else", () => {
+  // A prefix match would also catch a sibling folder such as "quick-chat-other".
+  it("is given to sessions in the chats folder and nowhere else", () => {
     const chats = new Chats(scratch, () => undefined);
-    const once = chats.withSystemPrompt({ cwd: path.join(scratch, "sub"), systemPrompt: "Be brief." })!;
-    expect(once.systemPrompt).toMatch(/^Be brief\.\n\n.*isn't attached to any project/s);
-    expect(chats.withSystemPrompt(once)).toBeNull();
-    expect(chats.withSystemPrompt({ cwd: `${scratch}-other` })).toBeNull();
+    expect(chats.noteFor(path.join(scratch, "sub"))).toMatch(/isn't attached to any project/);
+    expect(chats.noteFor(`${scratch}-other`)).toBeNull();
   });
 });
 
