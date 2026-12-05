@@ -8,7 +8,7 @@ import { SendToAgentButton } from "./agent";
 import { openDiff } from "../plugin-client";
 import { Badge, Button, IconButton, PipelineDot } from "./common";
 import type { Ui } from "./detail";
-import { humanize, mergeStatusLabel, shortReference } from "./format";
+import { humanize, mergeStatusLabel, shortReference, timeAgo } from "./format";
 
 export function workspaceKey(directory: string) {
   return ["gitlab", "workspace", directory] as const;
@@ -37,6 +37,8 @@ export function WorkspaceCard({
     return null;
   }
   const { checkout, mergeRequest } = state;
+  const merged = state.mergedAt !== null;
+  const onDefaultBranch = checkout.branch === state.defaultBranch;
   return (
     <View style={styles.card}>
       <View style={styles.cardBody}>
@@ -78,9 +80,14 @@ export function WorkspaceCard({
             style={({ pressed }) => [{ gap: 4 }, pressed ? styles.listRowPressed : null]}
           >
             <View style={[styles.row, { flexWrap: "wrap" }]}>
-              <PipelineDot status={mergeRequest.pipelineStatus} theme={theme} styles={styles} />
+              {merged ? (
+                <Badge label="merged" styles={styles} color={theme.colors.statusSuccess} />
+              ) : (
+                <PipelineDot status={mergeRequest.pipelineStatus} theme={theme} styles={styles} />
+              )}
               <Text style={styles.muted}>{shortReference(mergeRequest.reference)}</Text>
-              {mergeRequest.pipelineStatus ? (
+              {merged && state.mergedAt ? <Text style={styles.small}>{timeAgo(state.mergedAt)}</Text> : null}
+              {!merged && mergeRequest.pipelineStatus ? (
                 <Text style={styles.small}>
                   pipeline {humanize(mergeRequest.pipelineStatus).toLowerCase()}
                 </Text>
@@ -96,11 +103,12 @@ export function WorkspaceCard({
             <Text style={styles.listTitle} numberOfLines={2}>
               {mergeRequest.title}
             </Text>
-            {mergeStatusLabel(mergeRequest.mergeStatus) ? (
+            {!merged && mergeStatusLabel(mergeRequest.mergeStatus) ? (
               <Text style={styles.small}>{mergeStatusLabel(mergeRequest.mergeStatus)}</Text>
             ) : null}
           </Pressable>
-        ) : checkout.branch !== state.defaultBranch ? (
+        ) : null}
+        {mergeRequest && !merged ? null : !onDefaultBranch ? (
           <View style={[styles.row, { flexWrap: "wrap" }]}>
             <Text style={[styles.muted, { flex: 1 }]}>No open merge request for this branch.</Text>
             <Button

@@ -36,6 +36,7 @@ import {
   boardCardsRpc,
   boardColumnsRpc,
   boardsRpc,
+  groupProjectsRpc,
   addBoardColumnRpc,
   createBoardCardRpc,
   createBoardRpc,
@@ -112,6 +113,7 @@ export default function contribute(server: PluginServerContext) {
   handle(fileLinesRpc, (input) => handlers.fileLines(input));
   handle(repoTreeRpc, (input) => handlers.repoTree(input));
   handle(boardsRpc, (input) => handlers.boards(input));
+  handle(groupProjectsRpc, (input) => handlers.groupProjects(input));
   handle(boardColumnsRpc, (input) => handlers.boardColumns(input));
   handle(boardCardsRpc, (input) => handlers.boardCards(input));
   handle(moveBoardCardRpc, (input) => handlers.moveBoardCard(input));

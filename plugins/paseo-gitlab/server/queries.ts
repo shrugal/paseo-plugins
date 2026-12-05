@@ -654,6 +654,9 @@ query PaseoGitLabWorkspace($path: ID!, $branch: String!) {
     mergeRequests(sourceBranches: [$branch], state: opened, first: 1) {
       nodes { ${MR_ROW} discussions(first: 100) { nodes { resolvable resolved } } }
     }
+    merged: mergeRequests(sourceBranches: [$branch], state: merged, first: 1, sort: MERGED_AT_DESC) {
+      nodes { ${MR_ROW} mergedAt }
+    }
   }
 }`;
 
@@ -661,21 +664,59 @@ export interface RawWorkspace {
   project: {
     repository: { rootRef: string | null } | null;
     mergeRequests: Nodes<RawRow & { discussions: Nodes<{ resolvable: boolean; resolved: boolean }> }>;
+    merged?: Nodes<RawRow & { mergedAt: string | null }>;
   } | null;
 }
 
-export function toWorkspaceMergeRequest(raw: RawWorkspace): {
+export function toWorkspaceMergeRequest(
+  raw: RawWorkspace,
+  branch: string,
+): {
   mergeRequest: ListItem | null;
+  mergedAt: string | null;
   unresolvedThreads: number;
 } {
   const row = nodes(raw.project?.mergeRequests)[0];
-  if (!row) {
-    return { mergeRequest: null, unresolvedThreads: 0 };
+  if (row) {
+    const unresolvedThreads = nodes(row.discussions).filter(
+      (discussion) => discussion.resolvable && !discussion.resolved,
+    ).length;
+    return { mergeRequest: toListItem("mr", row, []), mergedAt: null, unresolvedThreads };
   }
-  const unresolvedThreads = nodes(row.discussions).filter(
-    (discussion) => discussion.resolvable && !discussion.resolved,
-  ).length;
-  return { mergeRequest: toListItem("mr", row, []), unresolvedThreads };
+  const merged = nodes(raw.project?.merged)[0];
+  if (merged && branch !== raw.project?.repository?.rootRef) {
+    return {
+      mergeRequest: toListItem("mr", merged, []),
+      mergedAt: merged.mergedAt ?? "",
+      unresolvedThreads: 0,
+    };
+  }
+  return { mergeRequest: null, mergedAt: null, unresolvedThreads: 0 };
+}
+
+export const GROUP_PROJECTS_QUERY = `
+query PaseoGitLabGroupProjects($group: ID!, $search: String) {
+  namespace(fullPath: $group) {
+    projects(search: $search, first: 50) { nodes { fullPath name archived issuesEnabled } }
+  }
+}`;
+
+export interface RawGroupProjects {
+  namespace: {
+    projects: Nodes<{ fullPath: string; name: string; archived: boolean; issuesEnabled: boolean | null }>;
+  } | null;
+}
+
+export function parentGroup(projectPath: string): string | null {
+  const slash = projectPath.lastIndexOf("/");
+  return slash > 0 ? projectPath.slice(0, slash) : null;
+}
+
+export function toGroupProjects(raw: RawGroupProjects): { fullPath: string; name: string }[] {
+  return nodes(raw.namespace?.projects)
+    .filter((project) => !project.archived && project.issuesEnabled !== false)
+    .map(({ fullPath, name }) => ({ fullPath, name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export const SEARCH_ITEMS_QUERY = `

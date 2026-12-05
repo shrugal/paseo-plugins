@@ -427,6 +427,7 @@ export const WorkspaceStateSchema = z.object({
   checkout: z.object({ branch: z.string(), projectPath: z.string() }).nullable(),
   defaultBranch: z.string().nullable(),
   mergeRequest: ListItemSchema.nullable(),
+  mergedAt: z.string().nullable(),
   unresolvedThreads: z.number(),
 });
 
@@ -778,6 +779,15 @@ export const boardsRpc = defineRpc({
   name: "gitlab.boards",
   input: z.object({ projectPath: z.string() }),
   output: z.object({ boards: z.array(BoardSummarySchema) }),
+});
+
+export const groupProjectsRpc = defineRpc({
+  name: "gitlab.group.projects",
+  input: z.object({ projectPath: z.string(), search: z.string().optional() }),
+  output: z.object({
+    group: z.string(),
+    projects: z.array(z.object({ fullPath: z.string(), name: z.string() })),
+  }),
 });
 
 export const BoardColumnSchema = z.object({

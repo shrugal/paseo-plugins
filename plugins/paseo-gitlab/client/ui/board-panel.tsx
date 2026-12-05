@@ -13,6 +13,7 @@ import {
   createBoardCardRpc,
   createBoardRpc,
   deleteBoardRpc,
+  groupProjectsRpc,
   milestonesRpc,
   moveBoardCardRpc,
   removeBoardColumnRpc,
@@ -44,6 +45,7 @@ const NO_FILTERS: BoardFilters = { search: "", assignee: null, labels: [], autho
 const DRAG_TYPE = "application/x-paseo-gitlab-card";
 
 const BOARD_CHOICE_KEY = "paseo-gitlab:board-choice";
+const PROJECT_CHOICE_KEY = "paseo-gitlab:board-project";
 const BOARD_FILTERS_KEY = "paseo-gitlab:board-filters";
 const BOARD_COLLAPSED_KEY = "paseo-gitlab:board-collapsed";
 
@@ -188,6 +190,82 @@ function PersonPicker({
             ui={ui}
           />
         ))}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+function ProjectPicker({
+  open,
+  onClose,
+  projectPath,
+  homeProjectPath,
+  onPick,
+  ui,
+}: {
+  open: boolean;
+  onClose: () => void;
+  projectPath: string;
+  homeProjectPath: string;
+  onPick: (projectPath: string) => void;
+  ui: Ui;
+}) {
+  const { styles, theme } = ui;
+  const readProjects = useRpc(groupProjectsRpc);
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const projects = useQuery({
+    queryKey: boardKey("projects", homeProjectPath, query),
+    queryFn: () => readProjects({ projectPath: homeProjectPath, ...(query ? { search: query } : {}) }),
+    enabled: open,
+  });
+  const group = projects.data?.group ?? "";
+  const others = (projects.data?.projects ?? []).filter((project) => project.fullPath !== homeProjectPath);
+  const pick = (next: string) => {
+    onPick(next);
+    onClose();
+  };
+  return (
+    <Modal title="Project" open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <Modal.Content>
+        <Choice
+          title={`${homeProjectPath} (this workspace)`}
+          selected={projectPath === homeProjectPath}
+          onPress={() => pick(homeProjectPath)}
+          ui={ui}
+        />
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder={group ? `Search projects in ${group}…` : "Search projects…"}
+          placeholderTextColor={theme.colors.foregroundMuted}
+          style={styles.input}
+        />
+        {projects.isPending ? (
+          <Text style={styles.muted}>Loading projects…</Text>
+        ) : projects.isError ? (
+          <Text style={styles.error}>{errorText(projects.error)}</Text>
+        ) : !group ? (
+          <Text style={styles.muted}>This project is not in a group.</Text>
+        ) : others.length === 0 ? (
+          <Text style={styles.muted}>
+            {query ? "No matching projects." : `No other projects in ${group}.`}
+          </Text>
+        ) : (
+          others.map((project) => (
+            <Choice
+              key={project.fullPath}
+              title={project.fullPath}
+              selected={projectPath === project.fullPath}
+              onPress={() => pick(project.fullPath)}
+              ui={ui}
+            />
+          ))
+        )}
       </Modal.Content>
     </Modal>
   );
@@ -968,7 +1046,19 @@ function BoardsModal({
   );
 }
 
-function IssueBoard({ projectPath, viewer, ui }: { projectPath: string; viewer: string; ui: Ui }) {
+function IssueBoard({
+  projectPath,
+  homeProjectPath,
+  onSwitchProject,
+  viewer,
+  ui,
+}: {
+  projectPath: string;
+  homeProjectPath: string;
+  onSwitchProject: (projectPath: string) => void;
+  viewer: string;
+  ui: Ui;
+}) {
   const { styles, theme } = ui;
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -995,7 +1085,7 @@ function IssueBoard({ projectPath, viewer, ui }: { projectPath: string; viewer: 
   const [searchText, setSearchText] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [picking, setPicking] = useState<
-    "board" | "assignee" | "author" | "milestone" | "labels" | "list" | null
+    "project" | "board" | "assignee" | "author" | "milestone" | "labels" | "list" | null
   >(null);
   const [moving, setMoving] = useState<{ card: BoardCard; from: BoardColumn } | null>(null);
   const [opened, setOpened] = useState<ItemRef | null>(null);
@@ -1130,9 +1220,20 @@ function IssueBoard({ projectPath, viewer, ui }: { projectPath: string; viewer: 
           }}
         >
           <View style={[styles.row, { gap: 10 }]}>
-            <Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={1}>
-              {projectPath}
-            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Switch project"
+              onPress={() => setPicking("project")}
+              style={({ pressed }) => [
+                styles.row,
+                { gap: 6, flexShrink: 1, borderRadius: 6, opacity: pressed ? 0.7 : 1 },
+              ]}
+            >
+              <Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={1}>
+                {projectPath}
+              </Text>
+              <Icon name="ChevronDown" size={14} color={theme.colors.foregroundMuted} />
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Switch board"
@@ -1323,6 +1424,14 @@ function IssueBoard({ projectPath, viewer, ui }: { projectPath: string; viewer: 
           </ScrollView>
         </View>
       ) : null}
+      <ProjectPicker
+        open={picking === "project"}
+        onClose={() => setPicking(null)}
+        projectPath={projectPath}
+        homeProjectPath={homeProjectPath}
+        onPick={onSwitchProject}
+        ui={ui}
+      />
       <BoardsModal
         open={picking === "board"}
         onClose={() => setPicking(null)}
@@ -1421,7 +1530,18 @@ function BoardPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
   const target = useDiffTarget(workspaceId);
   const host = status.data?.connected ? status.data.host : "";
   const ui: Ui = { theme, styles, host, workspaceId };
-  const projectPath = workspace.data?.checkout?.projectPath ?? target?.projectPath ?? null;
+  const homeProjectPath = workspace.data?.checkout?.projectPath ?? target?.projectPath ?? null;
+  const [projectChoices, setProjectChoices] = useState(() => readStore<string>(PROJECT_CHOICE_KEY));
+  const projectPath = homeProjectPath ? (projectChoices[homeProjectPath] ?? homeProjectPath) : null;
+  const switchProject = (next: string) => {
+    if (!homeProjectPath) {
+      return;
+    }
+    const { [homeProjectPath]: _previous, ...others } = readStore<string>(PROJECT_CHOICE_KEY);
+    const choices = next === homeProjectPath ? others : { ...others, [homeProjectPath]: next };
+    writeLocalStore(PROJECT_CHOICE_KEY, choices);
+    setProjectChoices(choices);
+  };
 
   let body: React.ReactNode;
   if (status.isPending || (workspace.isPending && workspace.fetchStatus !== "idle")) {
@@ -1444,7 +1564,14 @@ function BoardPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
     );
   } else {
     body = (
-      <IssueBoard key={projectPath} projectPath={projectPath} viewer={status.data.user.username} ui={ui} />
+      <IssueBoard
+        key={projectPath}
+        projectPath={projectPath}
+        homeProjectPath={homeProjectPath ?? projectPath}
+        onSwitchProject={switchProject}
+        viewer={status.data.user.username}
+        ui={ui}
+      />
     );
   }
   return (

@@ -55,6 +55,10 @@ import {
   UPDATE_BOARD_MUTATION,
   BOARD_COLUMNS_QUERY,
   BOARDS_QUERY,
+  GROUP_PROJECTS_QUERY,
+  parentGroup,
+  toGroupProjects,
+  type RawGroupProjects,
   boardFilterVariables,
   MOVE_BOARD_CARD_MUTATION,
   toBoardCards,
@@ -848,6 +852,24 @@ export function createHandlers(deps: AuthDeps) {
       };
     },
 
+    async groupProjects(input: {
+      projectPath: string;
+      search?: string;
+    }): Promise<{ group: string; projects: { fullPath: string; name: string }[] }> {
+      const group = parentGroup(input.projectPath);
+      if (!group) {
+        return { group: "", projects: [] };
+      }
+      const connection = await requireConnection(deps);
+      const raw = await graphql<RawGroupProjects>(
+        connection,
+        GROUP_PROJECTS_QUERY,
+        { group, search: input.search?.trim() || null },
+        deps.fetch,
+      );
+      return { group, projects: toGroupProjects(raw) };
+    },
+
     async boardColumns(input: { projectPath: string; boardId: string }): Promise<{ columns: BoardColumn[] }> {
       const connection = await requireConnection(deps);
       const raw = await graphql<RawBoardColumns>(
@@ -1175,7 +1197,13 @@ export function createHandlers(deps: AuthDeps) {
       const connection = await requireConnection(deps);
       const checkout = await readCheckout(input.directory, connection.host);
       if (!checkout) {
-        return { checkout: null, defaultBranch: null, mergeRequest: null, unresolvedThreads: 0 };
+        return {
+          checkout: null,
+          defaultBranch: null,
+          mergeRequest: null,
+          mergedAt: null,
+          unresolvedThreads: 0,
+        };
       }
       const raw = await graphql<RawWorkspace>(
         connection,
@@ -1186,7 +1214,7 @@ export function createHandlers(deps: AuthDeps) {
       return {
         checkout,
         defaultBranch: raw.project?.repository?.rootRef ?? null,
-        ...toWorkspaceMergeRequest(raw),
+        ...toWorkspaceMergeRequest(raw, checkout.branch),
       };
     },
 

@@ -814,7 +814,7 @@ function graphqlData(query: string, variables: Record<string, unknown>): unknown
     case "PaseoGitLabPipeline":
       return pipeline(String(variables.iid ?? "95128"));
     case "PaseoGitLabWorkspace":
-      return { project: { repository: { rootRef: "main" }, mergeRequests: nodes([]) } };
+      return { project: { repository: { rootRef: "main" }, mergeRequests: nodes([]), merged: nodes([]) } };
     case "PaseoGitLabSearchUsers":
       return { project: { autocompleteUsers: [you, mira, sam, nadia] } };
     case "PaseoGitLabSearchLabels":
@@ -842,6 +842,19 @@ function graphqlData(query: string, variables: Record<string, unknown>): unknown
       };
     case "PaseoGitLabBoards":
       return { project: { boards: nodes([BOARD]) } };
+    case "PaseoGitLabGroupProjects":
+      return {
+        namespace: {
+          projects: nodes(
+            ["webapp", "api", "design-system", "docs"].map((name) => ({
+              fullPath: `acme/${name}`,
+              name,
+              archived: false,
+              issuesEnabled: true,
+            })),
+          ),
+        },
+      };
     case "PaseoGitLabBoardColumns":
       return {
         project: {
