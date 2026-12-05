@@ -1,3 +1,4 @@
+import { createGlabFetch } from "../glab.js";
 import { loadConfig } from "./config.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -6,7 +7,8 @@ const MAX_REDIRECTS = 3;
 const ABSOLUTE_URL = /^[a-z][a-z0-9+.-]*:/i;
 
 export class GitLabClient {
-  constructor(config) {
+  constructor(config, { glabFetch = createGlabFetch() } = {}) {
+    this.glabFetch = glabFetch;
     // Without an explicit config the client re-reads it while it has no token, so a router started
     // before the user connects picks the account up once they do.
     this.autoConfig = config === undefined;
@@ -16,6 +18,7 @@ export class GitLabClient {
   applyConfig(config) {
     this.config = config;
     this.host = config.host.replace(/\/+$/, "");
+    this.auth = config.auth === "glab" ? "glab" : "token";
     this.token = config.token;
     this.configError = config.configError || null;
     this.defaultProjectId = config.defaultProjectId || null;
@@ -32,15 +35,15 @@ export class GitLabClient {
   }
 
   ensureAuth() {
-    if (!this.token && this.autoConfig) {
+    if (this.auth === "token" && !this.token && this.autoConfig) {
       this.applyConfig(loadConfig());
     }
     if (this.configError) {
       throw new Error(this.configError);
     }
-    if (!this.token) {
+    if (this.auth === "token" && !this.token) {
       throw new Error(
-        "GitLab token is not configured. Connect in Settings → GitLab, set GITLAB_TOKEN, or add it to the macOS Keychain (service: paseo-gitlab).",
+        "GitLab token is not configured. Connect in Settings → GitLab, set GITLAB_TOKEN or GITLAB_AUTH=glab, or add it to the macOS Keychain (service: paseo-gitlab).",
       );
     }
   }
@@ -85,10 +88,11 @@ export class GitLabClient {
       }
     }
 
-    const headers = {
-      "PRIVATE-TOKEN": this.token,
-      Accept: "application/json",
-    };
+    const headers = { Accept: "application/json" };
+    if (this.auth === "token") {
+      headers["PRIVATE-TOKEN"] = this.token;
+    }
+    const send = this.auth === "glab" ? this.glabFetch : fetch;
 
     if (body) {
       headers["Content-Type"] = "application/json";
@@ -99,7 +103,7 @@ export class GitLabClient {
     let target = url;
     let res;
     for (let hop = 0; ; hop++) {
-      res = await fetch(target, {
+      res = await send(target, {
         method: verb,
         headers,
         body: body ? JSON.stringify(body) : undefined,

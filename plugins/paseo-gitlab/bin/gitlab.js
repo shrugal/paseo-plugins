@@ -89,6 +89,7 @@ EXAMPLES:
   gitlab mr 101
   gitlab subscribe --agent agent-worker-1 --mr 101
   gitlab set-coordinator agent-coord-1
+  gitlab config auth=glab          Use glab's login instead of a token
 `);
 }
 

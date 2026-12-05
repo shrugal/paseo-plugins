@@ -12,9 +12,12 @@ function configFile(): string {
   return join(stateDir(), "config.json");
 }
 
+export type AuthMethod = "token" | "glab";
+
 interface Accounts {
   hosts: string[];
   active: string | null;
+  glab: string[];
 }
 
 function readStateJson(path: string): unknown {
@@ -37,12 +40,13 @@ function readStateJson(path: string): unknown {
 export function readAccounts(): Accounts {
   const content = readStateJson(configFile());
   if (content === undefined) {
-    return { hosts: [], active: null };
+    return { hosts: [], active: null, glab: [] };
   }
   const parsed = content as {
     host?: unknown;
     hosts?: unknown;
     active?: unknown;
+    glab?: unknown;
   };
   const hosts = Array.isArray(parsed.hosts)
     ? parsed.hosts.filter((host): host is string => typeof host === "string")
@@ -51,7 +55,10 @@ export function readAccounts(): Accounts {
       : [];
   const active =
     typeof parsed.active === "string" && hosts.includes(parsed.active) ? parsed.active : (hosts[0] ?? null);
-  return { hosts, active };
+  const glab = Array.isArray(parsed.glab)
+    ? parsed.glab.filter((host): host is string => typeof host === "string" && hosts.includes(host))
+    : [];
+  return { hosts, active, glab };
 }
 
 function writeAccounts(accounts: Accounts): void {
@@ -72,20 +79,33 @@ export function readHost(): string | null {
   return requestAccount.getStore() ?? readAccounts().active;
 }
 
-export function writeHost(host: string): void {
-  const { hosts } = readAccounts();
-  writeAccounts({ hosts: hosts.includes(host) ? hosts : [...hosts, host], active: host });
+export function authMethodFor(host: string): AuthMethod {
+  return readAccounts().glab.includes(host) ? "glab" : "token";
+}
+
+export function writeHost(host: string, method: AuthMethod = "token"): void {
+  const { hosts, glab } = readAccounts();
+  const others = glab.filter((entry) => entry !== host);
+  writeAccounts({
+    hosts: hosts.includes(host) ? hosts : [...hosts, host],
+    active: host,
+    glab: method === "glab" ? [...others, host] : others,
+  });
 }
 
 export function clearHost(): void {
   const current = readHost();
-  const { hosts, active } = readAccounts();
+  const { hosts, active, glab } = readAccounts();
   const rest = hosts.filter((host) => host !== current);
   if (rest.length === 0) {
     rmSync(configFile(), { force: true });
     return;
   }
-  writeAccounts({ hosts: rest, active: active && rest.includes(active) ? active : rest[0]! });
+  writeAccounts({
+    hosts: rest,
+    active: active && rest.includes(active) ? active : rest[0]!,
+    glab: glab.filter((host) => rest.includes(host)),
+  });
 }
 
 function queriesFile(): string {

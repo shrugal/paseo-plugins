@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 const CONFIG_DIR = path.join(os.homedir(), ".config", "gitlab-router");
 const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
 const DEFAULT_HOST = "https://gitlab.com";
+const AUTH_METHODS = new Set(["token", "glab"]);
 
 export function getConfigPath() {
   return CONFIG_FILE;
@@ -36,18 +37,28 @@ function readJson(file) {
   }
 }
 
-/** The host the plugin UI is connected to, if any. */
-function pluginActiveHost() {
+/** The hosts the plugin UI is connected to, which of them is active, and which use glab. */
+function pluginAccounts() {
   const accounts = readJson(path.join(pluginStateDir(), "config.json"));
-  if (!accounts) return null;
+  if (!accounts) return { active: null, glab: [] };
   const hosts = Array.isArray(accounts.hosts)
     ? accounts.hosts.filter((host) => typeof host === "string")
     : typeof accounts.host === "string"
       ? [accounts.host]
       : [];
-  return typeof accounts.active === "string" && hosts.includes(accounts.active)
-    ? accounts.active
-    : (hosts[0] ?? null);
+  const active =
+    typeof accounts.active === "string" && hosts.includes(accounts.active)
+      ? accounts.active
+      : (hosts[0] ?? null);
+  const glab = Array.isArray(accounts.glab) ? accounts.glab.filter((host) => hosts.includes(host)) : [];
+  return { active, glab };
+}
+
+function checkAuthMethod(method) {
+  if (method !== null && !AUTH_METHODS.has(method)) {
+    throw new Error(`auth must be "token" or "glab", not "${method}".`);
+  }
+  return method;
 }
 
 /** Only https hosts: the token travels in every request. Returns the origin. */
@@ -98,34 +109,41 @@ function getTokenFromPluginFile(account) {
 
 /**
  * Precedence for each value: environment variable, then ~/.config/gitlab-router/config.json, then
- * the account the plugin UI is connected to. An invalid host does not throw here; it is reported as
- * `configError` and every API request fails with it.
+ * the account the plugin UI is connected to. `auth` (GITLAB_AUTH or config.json) picks token or glab
+ * explicitly; without it a token from GITLAB_TOKEN or config.json wins over the plugin UI's choice.
+ * An invalid host or auth does not throw here; it is reported as `configError` and every API request
+ * fails with it.
  */
 export function loadConfig() {
   const fileConfig = readJson(CONFIG_FILE) ?? {};
+  const plugin = pluginAccounts();
 
   let host = DEFAULT_HOST;
   let configError = null;
+  let method = null;
   try {
-    host = normalizeHost(process.env.GITLAB_HOST || fileConfig.host || pluginActiveHost() || DEFAULT_HOST);
+    host = normalizeHost(process.env.GITLAB_HOST || fileConfig.host || plugin.active || DEFAULT_HOST);
+    method = checkAuthMethod(process.env.GITLAB_AUTH || fileConfig.auth || null);
   } catch (err) {
     configError = err.message;
   }
 
+  let auth = "token";
   let token = null;
   if (!configError) {
-    const account = new URL(host).host;
-    token =
-      process.env.GITLAB_TOKEN ||
-      fileConfig.token ||
-      getTokenFromKeychain(account) ||
-      getTokenFromPluginFile(account) ||
-      null;
+    const explicitToken = process.env.GITLAB_TOKEN || fileConfig.token;
+    if (method === "glab" || (method === null && !explicitToken && plugin.glab.includes(host))) {
+      auth = "glab";
+    } else {
+      const account = new URL(host).host;
+      token = explicitToken || getTokenFromKeychain(account) || getTokenFromPluginFile(account) || null;
+    }
   }
 
   return {
     ...fileConfig,
     host,
+    auth,
     token,
     configError,
     defaultProjectId: process.env.GITLAB_PROJECT_ID
@@ -147,6 +165,7 @@ export function saveConfig(updates) {
   const current = readJson(CONFIG_FILE) ?? {};
   const merged = { ...current, ...updates };
   if (typeof merged.host === "string") merged.host = normalizeHost(merged.host);
+  if (merged.auth !== undefined) checkAuthMethod(merged.auth);
   const temporary = `${CONFIG_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(merged, null, 2), { encoding: "utf8", mode: 0o600 });
   fs.renameSync(temporary, CONFIG_FILE);

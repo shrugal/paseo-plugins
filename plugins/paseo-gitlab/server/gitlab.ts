@@ -1,6 +1,7 @@
 export interface Connection {
   host: string;
   token: string;
+  glab?: boolean;
 }
 
 export type Fetch = typeof fetch;

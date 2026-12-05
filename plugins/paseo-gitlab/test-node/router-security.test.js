@@ -8,7 +8,8 @@ import path from "node:path";
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-gitlab-router-"));
 process.env.HOME = home;
 process.env.XDG_STATE_HOME = path.join(home, "state");
-for (const name of ["GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_PROJECT_ID"]) delete process.env[name];
+for (const name of ["GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_PROJECT_ID", "GITLAB_AUTH"])
+  delete process.env[name];
 
 const { loadConfig, saveConfig, redactConfig, normalizeHost, getConfigPath } =
   await import("../server/router/config.js");
@@ -119,10 +120,12 @@ describe("router config", () => {
   beforeEach(() => {
     fs.rmSync(path.dirname(getConfigPath()), { recursive: true, force: true });
     fs.rmSync(process.env.XDG_STATE_HOME, { recursive: true, force: true });
-    for (const name of ["GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_PROJECT_ID"]) delete process.env[name];
+    for (const name of ["GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_PROJECT_ID", "GITLAB_AUTH"])
+      delete process.env[name];
   });
   afterEach(() => {
-    for (const name of ["GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_PROJECT_ID"]) delete process.env[name];
+    for (const name of ["GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_PROJECT_ID", "GITLAB_AUTH"])
+      delete process.env[name];
   });
 
   test("only https hosts are accepted", () => {
@@ -170,5 +173,63 @@ describe("router config", () => {
     }
     assert.equal(redactConfig(loadConfig()).token, "<redacted>");
     assert.equal(redactConfig({ token: null }).token, null);
+  });
+});
+
+describe("router with glab", () => {
+  const state = () => path.join(process.env.XDG_STATE_HOME, "paseo-gitlab");
+  beforeEach(() => {
+    fs.rmSync(path.dirname(getConfigPath()), { recursive: true, force: true });
+    fs.rmSync(process.env.XDG_STATE_HOME, { recursive: true, force: true });
+    fs.mkdirSync(state(), { recursive: true });
+    fs.writeFileSync(
+      path.join(state(), "config.json"),
+      JSON.stringify({ hosts: [HOST], active: HOST, glab: [HOST] }),
+    );
+  });
+  afterEach(() => {
+    for (const name of ["GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_AUTH"]) delete process.env[name];
+  });
+
+  test("a host the plugin UI signed in with glab uses glab and no token", () => {
+    const config = loadConfig();
+    assert.equal(config.auth, "glab");
+    assert.equal(config.token, null);
+  });
+
+  test("an explicit token wins over the plugin UI, and GITLAB_AUTH=glab wins over a token", () => {
+    process.env.GITLAB_TOKEN = "env-token";
+    assert.deepEqual([loadConfig().auth, loadConfig().token], ["token", "env-token"]);
+    process.env.GITLAB_AUTH = "glab";
+    assert.deepEqual([loadConfig().auth, loadConfig().token], ["glab", null]);
+  });
+
+  test("an unknown auth method is reported and cannot be saved", () => {
+    process.env.GITLAB_AUTH = "password";
+    assert.match(loadConfig().configError, /auth must be "token" or "glab"/);
+    delete process.env.GITLAB_AUTH;
+    assert.throws(() => saveConfig({ auth: "password" }), /auth must be/);
+  });
+
+  test("requests go through glab without the token header or the global fetch", async () => {
+    const calls = [];
+    const glabFetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return json({ username: "someone" });
+    };
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      throw new Error("global fetch must not be used");
+    };
+    try {
+      const client = new GitLabClient({ host: HOST, auth: "glab", token: null }, { glabFetch });
+      assert.deepEqual(await client.getCurrentUser(), { username: "someone" });
+      assert.equal(calls[0].url, `${HOST}/api/v4/user`);
+      assert.equal(calls[0].init.headers["PRIVATE-TOKEN"], undefined);
+      await assert.rejects(client.request("https://attacker.example/x"), /Refusing/);
+      assert.equal(calls.length, 1);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });

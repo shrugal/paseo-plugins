@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { accountFor, authStatus, connect, disconnect, normalizeHost, type AuthDeps } from "../server/auth";
+import {
+  accountFor,
+  authStatus,
+  connect,
+  disconnect,
+  normalizeHost,
+  routeByAuthMethod,
+  type AuthDeps,
+} from "../server/auth";
+import type { AuthMethod } from "../server/state";
 import { keychainStore, type SecretStore } from "../server/secrets";
 
 const HOST = "https://gitlab.example.com";
@@ -44,20 +53,31 @@ function fakeGitLab(options: { status?: number; scopes?: string[]; active?: bool
   return { calls, fetchImpl };
 }
 
-function deps(fetchImpl: typeof fetch, secrets = memoryStore()) {
+function deps(fetchImpl: typeof fetch, secrets = memoryStore(), glabFetch?: typeof fetch) {
   let host: string | null = null;
+  const methods = new Map<string, AuthMethod>();
   const value: AuthDeps = {
     secrets,
     fetch: fetchImpl,
     readHost: () => host,
-    writeHost: (next) => {
+    writeHost: (next, method = "token") => {
       host = next;
+      methods.set(next, method);
     },
     clearHost: () => {
+      if (host) methods.delete(host);
       host = null;
     },
+    authMethodFor: (next) => methods.get(next) ?? "token",
+    glabFetch,
   };
-  return { value, secrets, host: () => host };
+  return { value, secrets, methods, host: () => host };
+}
+
+function unused(): typeof fetch {
+  return (async () => {
+    throw new Error("the direct fetch must not be used for a glab host");
+  }) as unknown as typeof fetch;
 }
 
 describe("normalizeHost", () => {
@@ -123,6 +143,76 @@ describe("authStatus and disconnect", () => {
     await disconnect(setup.value);
     assert.equal(setup.secrets.entries.size, 0);
     assert.deepEqual(await authStatus(setup.value), { connected: false, host: null, error: null });
+  });
+});
+
+describe("glab sign-in", () => {
+  it("checks glab's login with GitLab and saves the host without a token", async () => {
+    const glab = fakeGitLab();
+    const secrets = memoryStore();
+    secrets.entries.set("gitlab.example.com", "glpat-old");
+    const setup = deps(unused(), secrets, glab.fetchImpl);
+    const status = await connect(setup.value, { host: HOST, method: "glab" });
+
+    assert.deepEqual(status, {
+      connected: true,
+      host: HOST,
+      user: { username: "someone", name: "Some One" },
+      token: null,
+    });
+    assert.equal(setup.host(), HOST);
+    assert.equal(setup.methods.get(HOST), "glab");
+    assert.equal(setup.secrets.entries.size, 0);
+    assert.deepEqual(
+      glab.calls.map((call) => call.url),
+      [`${HOST}/api/v4/user`],
+    );
+  });
+
+  it("explains how to sign glab in when it is not signed in to the host", async () => {
+    const setup = deps(unused(), memoryStore(), fakeGitLab({ status: 401 }).fetchImpl);
+    await assert.rejects(
+      connect(setup.value, { host: HOST, method: "glab" }),
+      /glab auth login --hostname gitlab\.example\.com/,
+    );
+    assert.equal(setup.host(), null);
+  });
+
+  it("reports a glab host whose login stopped working, and leaves stored tokens alone on disconnect", async () => {
+    const glab = fakeGitLab();
+    const secrets = memoryStore();
+    const setup = deps(fakeGitLab({ status: 401 }).fetchImpl, secrets, glab.fetchImpl);
+    await connect(setup.value, { host: HOST, method: "glab" });
+    secrets.entries.set("other.example.com", "glpat-other");
+
+    const status = await authStatus(setup.value);
+    assert.equal(status.connected, false);
+    assert.match(status.connected === false ? (status.error ?? "") : "", /glab auth login/);
+
+    await disconnect(setup.value);
+    assert.equal(setup.methods.size, 0);
+    assert.deepEqual([...secrets.entries.keys()], ["other.example.com"]);
+  });
+
+  it("switching a glab host back to a token stores the token", async () => {
+    const setup = deps(fakeGitLab().fetchImpl, memoryStore(), fakeGitLab().fetchImpl);
+    await connect(setup.value, { host: HOST, method: "glab" });
+    await connect(setup.value, { host: HOST, token: "glpat-new" });
+    assert.equal(setup.methods.get(HOST), "token");
+    assert.equal(setup.secrets.entries.get("gitlab.example.com"), "glpat-new");
+  });
+
+  it("routes requests for glab hosts through glab and the rest through fetch", async () => {
+    const seen: string[] = [];
+    const tag = (name: string) =>
+      (async (input: string) => {
+        seen.push(`${name} ${input}`);
+        return new Response("{}");
+      }) as unknown as typeof fetch;
+    const route = routeByAuthMethod(tag("direct"), tag("glab"), (host) => (host === HOST ? "glab" : "token"));
+    await route(`${HOST}/api/v4/user`);
+    await route("https://other.example.com/api/v4/user");
+    assert.deepEqual(seen, [`glab ${HOST}/api/v4/user`, "direct https://other.example.com/api/v4/user"]);
   });
 });
 

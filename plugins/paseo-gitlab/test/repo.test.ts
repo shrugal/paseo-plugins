@@ -111,11 +111,14 @@ describe("accounts", () => {
     process.env.XDG_STATE_HOME = mkdtempSync(join(tmpdir(), "paseo-gitlab-"));
     const state = await import("../server/state");
     state.writeHost("https://one.example.com");
-    state.writeHost("https://two.example.com");
+    state.writeHost("https://two.example.com", "glab");
     assert.deepEqual(state.readAccounts(), {
       hosts: ["https://one.example.com", "https://two.example.com"],
       active: "https://two.example.com",
+      glab: ["https://two.example.com"],
     });
+    assert.equal(state.authMethodFor("https://two.example.com"), "glab");
+    assert.equal(state.authMethodFor("https://one.example.com"), "token");
     assert.equal(
       state.withAccount("https://one.example.com", () => state.readHost()),
       "https://one.example.com",
@@ -125,6 +128,7 @@ describe("accounts", () => {
     assert.deepEqual(state.readAccounts(), {
       hosts: ["https://one.example.com"],
       active: "https://one.example.com",
+      glab: [],
     });
   });
 

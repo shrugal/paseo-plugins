@@ -119,6 +119,14 @@ function tokenPageUrl(host: string): string {
   return `${host.replace(/\/+$/, "")}/-/user_settings/personal_access_tokens?name=Paseo&scopes=api`;
 }
 
+function hostnameOf(host: string): string {
+  try {
+    return new URL(host.trim()).host || "gitlab.com";
+  } catch {
+    return "gitlab.com";
+  }
+}
+
 function daysUntil(iso: string): number {
   return Math.ceil((new Date(`${iso}T23:59:59Z`).getTime() - Date.now()) / 86_400_000);
 }
@@ -134,11 +142,12 @@ function Connected({
   onDisconnect: () => void;
   busy: boolean;
 }) {
-  const expiresIn = status.token.expiresAt ? daysUntil(status.token.expiresAt) : null;
+  const token = status.token;
+  const expiresIn = token?.expiresAt ? daysUntil(token.expiresAt) : null;
   const expiry =
-    status.token.expiresAt == null
+    token?.expiresAt == null
       ? "Never"
-      : `${status.token.expiresAt} (${expiresIn != null && expiresIn >= 0 ? `in ${expiresIn} days` : "expired"})`;
+      : `${token.expiresAt} (${expiresIn != null && expiresIn >= 0 ? `in ${expiresIn} days` : "expired"})`;
   return (
     <SettingsCard>
       <SettingsRow label="Account" hint={status.user.name}>
@@ -147,18 +156,26 @@ function Connected({
       <SettingsRow label="GitLab">
         <Text style={styles.text}>{status.host}</Text>
       </SettingsRow>
-      <SettingsRow
-        label="Token"
-        hint={`${status.token.name} · ${status.token.scopes.join(", ")}`}
-        error={
-          expiresIn != null && expiresIn <= 14 ? "Expires soon: create a new token and connect again." : null
-        }
-      >
-        <Text style={styles.text}>{expiry}</Text>
-      </SettingsRow>
+      {token ? (
+        <SettingsRow
+          label="Token"
+          hint={`${token.name} · ${token.scopes.join(", ")}`}
+          error={
+            expiresIn != null && expiresIn <= 14
+              ? "Expires soon: create a new token and connect again."
+              : null
+          }
+        >
+          <Text style={styles.text}>{expiry}</Text>
+        </SettingsRow>
+      ) : (
+        <SettingsRow label="Signed in with" hint="Requests use glab's login for this GitLab.">
+          <Text style={styles.text}>glab CLI</Text>
+        </SettingsRow>
+      )}
       <SettingsAction
         label="Disconnect"
-        hint="Removes the token from the Keychain."
+        hint={token ? "Removes the saved token." : "Forgets this GitLab. glab stays signed in."}
         actionLabel="Disconnect"
         onPress={onDisconnect}
         disabled={busy}
@@ -174,12 +191,14 @@ function ConnectForm({
   error,
 }: {
   status: Extract<AuthStatus, { connected: false }> | undefined;
-  onConnect: (input: { host: string; token: string }) => void;
+  onConnect: (input: { host: string; token?: string; method: "token" | "glab" }) => void;
   busy: boolean;
   error: string | null;
 }) {
   const [host, setHost] = useState(status?.host ?? DEFAULT_HOST);
   const [token, setToken] = useState("");
+  const [useGlab, setUseGlab] = useState(false);
+  const problem = error ?? status?.error ?? null;
   return (
     <SettingsCard>
       <SettingsInput
@@ -190,25 +209,45 @@ function ConnectForm({
         onChangeText={setHost}
         disabled={busy}
       />
-      <SettingsInput
-        label="Personal access token"
-        hint="Scope: api. Stored in the macOS Keychain, never shown again."
-        placeholder="glpat-…"
-        secureTextEntry
-        onChangeText={setToken}
+      <SettingsSwitch
+        label="Sign in with the glab CLI"
+        hint={`Uses glab's login instead of a token. Sign in first: glab auth login --hostname ${hostnameOf(host)}`}
+        value={useGlab}
         disabled={busy}
-        error={error ?? status?.error ?? null}
+        onValueChange={setUseGlab}
       />
-      <SettingsRow label="Need a token?">
-        <ExternalLink href={tokenPageUrl(host || DEFAULT_HOST)}>Create one in GitLab</ExternalLink>
-      </SettingsRow>
-      <SettingsAction
-        label="Connect"
-        hint="Checks the token with GitLab before saving it."
-        actionLabel={busy ? "Connecting…" : "Connect"}
-        onPress={() => onConnect({ host, token })}
-        disabled={busy || !token.trim() || !host.trim()}
-      />
+      {useGlab ? (
+        <SettingsAction
+          label="Connect"
+          hint="Checks that glab is signed in to this GitLab."
+          error={problem}
+          actionLabel={busy ? "Connecting…" : "Connect"}
+          onPress={() => onConnect({ host, method: "glab" })}
+          disabled={busy || !host.trim()}
+        />
+      ) : (
+        <>
+          <SettingsInput
+            label="Personal access token"
+            hint="Scope: api. Stored in the macOS Keychain or, on other systems, a private file. Never shown again."
+            placeholder="glpat-…"
+            secureTextEntry
+            onChangeText={setToken}
+            disabled={busy}
+            error={problem}
+          />
+          <SettingsRow label="Need a token?">
+            <ExternalLink href={tokenPageUrl(host || DEFAULT_HOST)}>Create one in GitLab</ExternalLink>
+          </SettingsRow>
+          <SettingsAction
+            label="Connect"
+            hint="Checks the token with GitLab before saving it."
+            actionLabel={busy ? "Connecting…" : "Connect"}
+            onPress={() => onConnect({ host, token, method: "token" })}
+            disabled={busy || !token.trim() || !host.trim()}
+          />
+        </>
+      )}
     </SettingsCard>
   );
 }

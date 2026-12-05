@@ -149,11 +149,13 @@ export const AuthStatusSchema = z.discriminatedUnion("connected", [
     connected: z.literal(true),
     host: z.string(),
     user: PersonSchema,
-    token: z.object({
-      name: z.string(),
-      scopes: z.array(z.string()),
-      expiresAt: z.string().nullable(),
-    }),
+    token: z
+      .object({
+        name: z.string(),
+        scopes: z.array(z.string()),
+        expiresAt: z.string().nullable(),
+      })
+      .nullable(),
   }),
 ]);
 
@@ -242,7 +244,11 @@ export const authStatusRpc = defineRpc({
 
 export const authConnectRpc = defineRpc({
   name: "auth.connect",
-  input: z.object({ host: z.string(), token: z.string() }),
+  input: z.object({
+    host: z.string(),
+    token: z.string().optional(),
+    method: z.enum(["token", "glab"]).optional(),
+  }),
   output: AuthStatusSchema,
 });
 

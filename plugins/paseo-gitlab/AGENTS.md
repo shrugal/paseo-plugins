@@ -68,6 +68,8 @@ visual, reload the plugin and confirm in Paseo before claiming it works.
 
 - **The token stays on the server.** It lives in the keychain and in
   `server/auth.ts`/`secrets.ts`; it must never be returned to the client or logged.
+- **glab gets paths, not flags.** `server/glab.js` hands glab only API paths on the
+  host, with bodies on stdin; never build glab arguments from request data.
 - **https only** for hosts (`normalizeHost`).
 - **Validate every response.** RPC outputs are parsed against their Zod schema;
   keep new handlers returning contract-shaped data.

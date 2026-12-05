@@ -9,6 +9,8 @@ In scope:
 
 - storage and handling of the GitLab personal access token (the OS keychain path and the
   server-side connection);
+- how requests are handed to the `glab` CLI for hosts connected with it (arguments, stdin,
+  environment);
 - the sanitiser for GitLab-rendered note and description HTML;
 - the server-side image proxy (avatars and uploaded attachments) and its host allowlist;
 - parsing of untrusted GitLab responses (diffs, job logs, uploads) before they reach the UI;
@@ -18,6 +20,8 @@ Out of scope:
 
 - vulnerabilities in Paseo itself, or in the `@getpaseo/plugin` SDK — report those to
   [Paseo](https://getpaseo.com);
+- vulnerabilities in the `glab` CLI itself or in how it stores its login — report those to
+  [GitLab](https://gitlab.com/gitlab-org/cli);
 - vulnerabilities in GitLab — report those to
   [GitLab](https://about.gitlab.com/security/disclosure/);
 - findings that require an attacker to already have local code execution as the user, or read
@@ -39,6 +43,15 @@ one same-origin hop at a time, because `fetch` keeps custom headers such as `PRI
 cross-origin redirects. The MCP tool `gitlab_api_call` still allows any method the token permits;
 agents that receive routed events see text written by other GitLab users and must be treated as
 exposed to prompt injection.
+
+A host can instead be connected with the `glab` CLI. The plugin then stores no credentials for it
+and sends each API request as `glab api --hostname <host> -- <path>`, with the body on stdin. Only
+https URLs under `/api/v4/` and `/api/graphql` on that host are handed to glab, the plugin's own
+`Authorization` and `PRIVATE-TOKEN` headers are dropped, and request data never becomes a glab flag:
+multipart uploads go through a private temporary folder, and form values starting with `@`, which
+glab would read as a local file, are refused. `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `OAUTH_TOKEN`,
+`GITLAB_HOST` and `GL_HOST` are removed from glab's environment, because glab applies them to every
+host. Redirects are followed by glab itself.
 
 Avatars and uploaded images are fetched server-side and only from the connected host, reading at
 most 5 MB; images are identified by their magic bytes and SVG is never inlined. Images in notes
