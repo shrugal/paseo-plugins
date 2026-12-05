@@ -17,6 +17,7 @@ function tempRegistry() {
 function commentOnMyMr(id) {
   return {
     id,
+    project_id: 1,
     action_name: "commented on",
     author_username: "reviewer",
     target_type: "Note",
@@ -50,9 +51,12 @@ function makeDaemon({ client, sendToPaseo, initRetryMs, scope, stateFile = tempS
     initRetryMs,
     scope,
     stateFile,
+    workHoursOnly: false,
   });
   daemon.currentUser = { username: "me" };
-  daemon.relevantMrIids = new Set([7]);
+  daemon.relevantMrs = new Set(["1:7"]);
+  daemon.baselinedProjects.add("1");
+  daemon.needsInit = false;
   return { daemon, sent };
 }
 
@@ -142,6 +146,7 @@ test("an event of a foreign MR is not sent, even with a project-wide subscriptio
       return [
         {
           id: 20,
+          project_id: 1,
           action_name: "commented on",
           author_username: "someone",
           target_type: "Note",
@@ -190,6 +195,7 @@ test("a merge request pipeline that fails is sent, also when it starts and fails
 test("everyone else's events skip mine and mine skip theirs", async () => {
   const foreign = {
     id: 30,
+    project_id: 1,
     action_name: "commented on",
     author_username: "someone",
     target_type: "Note",
@@ -224,7 +230,7 @@ test("after a restart the events that happened while the router was down are sti
       return { username: "me", name: "Me" };
     },
     async getOpenedMergeRequests() {
-      return [{ iid: 7 }];
+      return [{ iid: 7, project_id: 1 }];
     },
     async getOpenedIssues() {
       return [];
@@ -262,4 +268,123 @@ test("a batch that cannot be dispatched is undone and queued again, and the erro
   assert.deepEqual(undone, ["event:1"]);
   assert.equal(daemon.pendingEvents.length, 1);
   assert.equal(daemon.pendingEvents[0].key, "event:1");
+});
+
+function routerClient({ mergeRequests = [], eventsByProject = {}, calls = [] } = {}) {
+  return {
+    host: "https://gitlab.example",
+    defaultProjectId: null,
+    async getCurrentUser() {
+      calls.push("user");
+      return { username: "me", name: "Me" };
+    },
+    async getOpenedMergeRequests({ authorUsername }) {
+      calls.push("mrs");
+      return authorUsername ? mergeRequests : [];
+    },
+    async getOpenedIssues() {
+      return [];
+    },
+    async getTodos() {
+      calls.push("todos");
+      return [];
+    },
+    async getProjectEvents({ projectId, page = 1 }) {
+      calls.push(`events:${projectId}:${page}`);
+      return page === 1 ? (eventsByProject[projectId] ?? []) : [];
+    },
+    async getPipelines() {
+      calls.push("pipelines");
+      return [];
+    },
+  };
+}
+
+test("without a project ID the feed reads the projects of my open merge requests, matched by project", async () => {
+  const comment = (id, projectId, iid) => ({
+    id,
+    project_id: projectId,
+    action_name: "commented on",
+    author_username: "reviewer",
+    target_type: "Note",
+    note: { noteable_type: "MergeRequest", noteable_iid: iid, body: `note ${id};` },
+  });
+  const eventsByProject = { 10: [comment(1, 10, 7)], 20: [comment(2, 20, 3)] };
+  const client = routerClient({
+    mergeRequests: [
+      { iid: 7, project_id: 10 },
+      { iid: 3, project_id: 20 },
+    ],
+    eventsByProject,
+  });
+  const { daemon, sent } = makeDaemon({ client });
+  daemon.baselinedProjects.clear();
+  daemon.relevantMrs = new Set();
+
+  await daemon.init();
+  assert.deepEqual(daemon.watchedProjects(), ["10", "20"]);
+
+  eventsByProject[10] = [comment(12, 10, 7), comment(11, 10, 3), ...eventsByProject[10]];
+  eventsByProject[20] = [comment(13, 20, 3), ...eventsByProject[20]];
+  await daemon.checkEvents();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /note 12;/);
+  assert.match(sent[0], /note 13;/);
+  assert.ok(!sent[0].includes("note 11;"), "!3 of project 10 is not my !3 of project 20");
+  assert.ok(!sent[0].includes("note 1;") && !sent[0].includes("note 2;"), "the baseline is not sent");
+  assert.ok(sent[0].indexOf("note 12;") < sent[0].indexOf("note 13;"), "oldest first across projects");
+});
+
+test("a project watched later starts from now, without its backlog", async () => {
+  const client = routerClient({
+    eventsByProject: {
+      30: [commentOnMyMr(5), commentOnMyMr(4)].map((ev) => ({ ...ev, project_id: 30 })),
+    },
+  });
+  const { daemon, sent } = makeDaemon({ client });
+  daemon.relevantMrs = new Set(["30:7"]);
+
+  await daemon.checkEvents();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 0);
+  assert.ok(daemon.baselinedProjects.has("30"));
+});
+
+test("with nothing to send events to the router makes no GitLab calls, and resumes without a backlog", async () => {
+  const calls = [];
+  const eventsByProject = { 1: [commentOnMyMr(50)] };
+  const client = routerClient({ mergeRequests: [{ iid: 7, project_id: 1 }], eventsByProject, calls });
+  const { daemon, sent } = makeDaemon({ client });
+  daemon.registry.setCoordinator(null);
+  daemon.needsInit = true;
+
+  assert.equal(await daemon.prepare(), true);
+  await daemon.pollOnce();
+  assert.deepEqual(calls, []);
+  assert.equal(daemon.paused, true);
+  assert.equal(daemon.getStatus().paused, true);
+
+  daemon.registry.add({ agentId: "WORKER", mrIid: 7 });
+  await daemon.pollOnce();
+  assert.equal(daemon.paused, false);
+  assert.ok(
+    calls.includes("user") && calls.includes("events:1:1"),
+    "the first poll after resuming baselines",
+  );
+  assert.equal(sent.length, 0, "what happened while paused is not sent");
+
+  eventsByProject[1] = [commentOnMyMr(51), ...eventsByProject[1]];
+  await daemon.pollOnce();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /comment 51/);
+  assert.ok(!sent[0].includes("comment 50"));
+
+  daemon.registry.remove({ agentId: "WORKER" });
+  calls.length = 0;
+  await daemon.pollOnce();
+  assert.deepEqual(calls, []);
+  assert.equal(daemon.paused, true);
 });

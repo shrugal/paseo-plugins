@@ -11,7 +11,8 @@ const daemonState = createDaemonStateStore({ routerName: "gitlab-router", proces
 const EVENTS_PAGE_SIZE = 100;
 const MAX_EVENT_PAGES = 5;
 const MAX_DELIVERY_ATTEMPTS = 3;
-const MAX_SEEN_IDS = 2000;
+const MAX_SEEN_IDS = 10_000;
+const MAX_WATCHED_PROJECTS = 20;
 const OTHERS_BODY_CHARS = 300;
 const FINISHED_PIPELINE_STATUSES = new Set(["failed", "success", "canceled"]);
 const INIT_RETRY_MAX_MS = 5 * 60 * 1000;
@@ -27,6 +28,10 @@ function logWarn(...args) {
 
 function logError(...args) {
   console.error(new Date().toISOString(), ...args);
+}
+
+function targetKey(projectId, iid) {
+  return `${projectId}:${Number(iid)}`;
 }
 
 function isWorkingHours() {
@@ -95,9 +100,12 @@ export class GitLabDaemon {
     this.pipelineStatuses = new Map();
     this.pipelinesBaselined = false;
     this.currentUser = null;
-    this.relevantMrIids = new Set();
-    this.relevantIssueIids = new Set();
+    this.relevantMrs = new Set();
+    this.relevantIssues = new Set();
+    this.baselinedProjects = new Set();
     this.lastRelevantRefreshAt = 0;
+    this.paused = false;
+    this.needsInit = true;
     this.health = health;
     this.initRetryMs = initRetryMs;
     this.failingSourcesThisStreak = new Set();
@@ -110,6 +118,7 @@ export class GitLabDaemon {
         running: this.running,
         startedAt: this.startedAt,
         lastPollAt: this.lastPollAt,
+        paused: this.paused,
         eventsProcessed: this.eventsProcessed,
         baseIntervalMs: this.baseIntervalMs,
         workHoursOnly: this.workHoursOnly,
@@ -140,9 +149,35 @@ export class GitLabDaemon {
       pollIntervalSeconds: Math.round(this.getEffectiveIntervalMs() / 1000),
       isWorkingHours: isWorkingHours(),
       workHoursOnly: this.workHoursOnly,
+      paused: this.paused,
       activeSubscriptions: this.registry.list().length,
       coordinatorAgentId: this.registry.getCoordinator(),
     };
+  }
+
+  hasDeliveryTarget() {
+    return this.registry.list().length > 0 || Boolean(this.dispatcher.resolveCoordinatorId());
+  }
+
+  pause() {
+    this.needsInit = true;
+    this.resumeFrom = null;
+    if (this.health.resetStreakIfPending()) this.failingSourcesThisStreak.clear();
+    if (this.paused) return;
+    this.paused = true;
+    log(
+      "[GitLab Daemon] No subscriptions and no coordinator: polling paused until an agent can receive events",
+    );
+  }
+
+  watchedProjects() {
+    if (this.client.defaultProjectId) return [String(this.client.defaultProjectId)];
+    const ids = new Set();
+    for (const key of [...this.relevantMrs, ...this.relevantIssues]) ids.add(key.split(":")[0]);
+    for (const subscription of this.registry.list()) {
+      if (subscription.projectId) ids.add(String(subscription.projectId));
+    }
+    return Array.from(ids).slice(0, MAX_WATCHED_PROJECTS);
   }
 
   getEffectiveIntervalMs() {
@@ -177,34 +212,26 @@ export class GitLabDaemon {
         this.client.getOpenedIssues({ assigneeUsername: username }),
       ]);
 
-      const newMrIids = new Set();
-      for (const list of [authoredMrs, assignedMrs, reviewerMrs]) {
-        if (Array.isArray(list)) {
-          for (const mr of list) newMrIids.add(Number(mr.iid));
+      const keysOf = (lists) => {
+        const keys = new Set();
+        for (const list of lists) {
+          if (Array.isArray(list)) {
+            for (const item of list) keys.add(targetKey(item.project_id, item.iid));
+          }
         }
-      }
+        return keys;
+      };
 
-      const newIssueIids = new Set();
-      for (const list of [authoredIssues, assignedIssues]) {
-        if (Array.isArray(list)) {
-          for (const issue of list) newIssueIids.add(Number(issue.iid));
-        }
-      }
-
-      this.relevantMrIids = newMrIids;
-      this.relevantIssueIids = newIssueIids;
+      this.relevantMrs = keysOf([authoredMrs, assignedMrs, reviewerMrs]);
+      this.relevantIssues = keysOf([authoredIssues, assignedIssues]);
       this.lastRelevantRefreshAt = Date.now();
 
-      const mrList =
-        Array.from(this.relevantMrIids)
-          .map((id) => `!${id}`)
-          .join(", ") || "none";
-      const issueList =
-        Array.from(this.relevantIssueIids)
-          .map((id) => `#${id}`)
+      const listOf = (keys, prefix) =>
+        Array.from(keys)
+          .map((key) => `${prefix}${key.split(":")[1]}`)
           .join(", ") || "none";
       log(
-        `[GitLab Daemon] Cached relevant targets: ${this.relevantMrIids.size} MRs (${mrList}), ${this.relevantIssueIids.size} Issues (${issueList})`,
+        `[GitLab Daemon] Cached relevant targets: ${this.relevantMrs.size} MRs (${listOf(this.relevantMrs, "!")}), ${this.relevantIssues.size} Issues (${listOf(this.relevantIssues, "#")}); watching ${this.watchedProjects().length} project(s)`,
       );
       return { success: true, source: "relevantTargets" };
     } catch (err) {
@@ -266,21 +293,35 @@ export class GitLabDaemon {
     }
   }
 
+  async baselineProjectEvents(projectId, { resume = false } = {}) {
+    const events = await this.client.getProjectEvents({ projectId, perPage: EVENTS_PAGE_SIZE });
+    for (const ev of events) {
+      if (!resume || this.happenedBeforeResume(ev.created_at)) this.rememberSeen(this.seenEventIds, ev.id);
+    }
+    this.baselinedProjects.add(String(projectId));
+  }
+
   async fetchNewProjectEvents() {
     const fresh = [];
-    for (let page = 1; page <= MAX_EVENT_PAGES; page++) {
-      const events = await this.client.getProjectEvents({ perPage: EVENTS_PAGE_SIZE, page });
-      let reachedSeen = false;
-      for (const ev of events) {
-        if (this.seenEventIds.has(ev.id)) {
-          reachedSeen = true;
-          continue;
-        }
-        fresh.push(ev);
+    for (const projectId of this.watchedProjects()) {
+      if (!this.baselinedProjects.has(projectId)) {
+        await this.baselineProjectEvents(projectId);
+        continue;
       }
-      if (reachedSeen || events.length < EVENTS_PAGE_SIZE) break;
+      for (let page = 1; page <= MAX_EVENT_PAGES; page++) {
+        const events = await this.client.getProjectEvents({ projectId, perPage: EVENTS_PAGE_SIZE, page });
+        let reachedSeen = false;
+        for (const ev of events) {
+          if (this.seenEventIds.has(ev.id)) {
+            reachedSeen = true;
+            continue;
+          }
+          fresh.push(ev);
+        }
+        if (reachedSeen || events.length < EVENTS_PAGE_SIZE) break;
+      }
     }
-    return fresh.reverse();
+    return fresh.sort((a, b) => a.id - b.id);
   }
 
   async initWithRetry() {
@@ -311,9 +352,8 @@ export class GitLabDaemon {
       if (this.happenedBeforeResume(t.created_at)) this.seenTodoIds.add(t.id);
     }
 
-    const initialEvents = await this.client.getProjectEvents({ perPage: EVENTS_PAGE_SIZE });
-    for (const e of initialEvents) {
-      if (this.happenedBeforeResume(e.created_at)) this.seenEventIds.add(e.id);
+    for (const projectId of this.watchedProjects()) {
+      await this.baselineProjectEvents(projectId, { resume: true });
     }
 
     const initialPipelines = await this.client.getPipelines({
@@ -397,17 +437,18 @@ export class GitLabDaemon {
         const mentionsMe = Boolean(
           myUsername && (body.includes(`@${myUsername}`) || body.includes(myUsername)),
         );
-        const isMyMr = Boolean(mrIid && this.relevantMrIids.has(Number(mrIid)));
-        const isMyIssue = Boolean(issueIid && this.relevantIssueIids.has(Number(issueIid)));
+        const isMyMr = Boolean(mrIid && this.relevantMrs.has(targetKey(ev.project_id, mrIid)));
+        const isMyIssue = Boolean(issueIid && this.relevantIssues.has(targetKey(ev.project_id, issueIid)));
 
         const isWatched = this.registry
           .list()
           .some(
             (subscription) =>
-              (subscription.mrIid && Number(subscription.mrIid) === Number(mrIid)) ||
-              (subscription.issueIid && Number(subscription.issueIid) === Number(issueIid)) ||
-              (subscription.ref && subscription.ref === ev.push_data?.ref) ||
-              (subscription.author && subscription.author === ev.author_username),
+              (!subscription.projectId || Number(subscription.projectId) === Number(ev.project_id)) &&
+              ((subscription.mrIid && Number(subscription.mrIid) === Number(mrIid)) ||
+                (subscription.issueIid && Number(subscription.issueIid) === Number(issueIid)) ||
+                (subscription.ref && subscription.ref === ev.push_data?.ref) ||
+                (subscription.author && subscription.author === ev.author_username)),
           );
 
         const isMine = isWatched || isMyMr || isMyIssue || mentionsMe;
@@ -423,6 +464,7 @@ export class GitLabDaemon {
           targetIid: mrIid || issueIid || ev.target_iid,
           mrIid: mrIid ? Number(mrIid) : null,
           issueIid: issueIid ? Number(issueIid) : null,
+          projectId: ev.project_id ?? null,
           ref: ev.push_data?.ref || null,
           title: ev.target_title || ev.push_data?.commit_title || "",
           body:
@@ -558,8 +600,14 @@ export class GitLabDaemon {
     if (this.running) return true;
     this.running = true;
     this.startedAt = new Date().toISOString();
+    if (!this.hasDeliveryTarget()) {
+      this.pause();
+      this.saveState();
+      return true;
+    }
     const initialized = await this.initWithRetry();
     if (initialized) {
+      this.needsInit = false;
       log(
         `[GitLab Daemon] Event router ready for ${this.scope === "others" ? "other people's events" : "my events"}`,
       );
@@ -573,6 +621,7 @@ export class GitLabDaemon {
     this.running = true;
     this.startedAt = new Date().toISOString();
     if (!(await this.initWithRetry())) return;
+    this.needsInit = false;
 
     const intervalSec = Math.round(this.getEffectiveIntervalMs() / 1000);
     log(
@@ -607,6 +656,28 @@ export class GitLabDaemon {
     }
 
     this.nextDelayMs = this.getEffectiveIntervalMs();
+
+    if (!this.hasDeliveryTarget()) {
+      this.pause();
+      this.saveState();
+      return;
+    }
+    if (this.needsInit) {
+      try {
+        await this.init();
+      } catch (err) {
+        logError(`[GitLab Daemon] Initialization failed, retrying on the next poll: ${err.message}`);
+        return;
+      }
+      this.needsInit = false;
+      if (this.paused) {
+        this.paused = false;
+        log("[GitLab Daemon] An agent can receive events: polling resumed");
+      }
+      this.lastPollAt = new Date().toISOString();
+      this.saveState();
+      return;
+    }
 
     let refreshResult = { success: true, source: "relevantTargets" };
     if (Date.now() - this.lastRelevantRefreshAt > 300_000) {

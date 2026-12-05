@@ -321,6 +321,20 @@ server/router/dispatcher.js    delivers events to Paseo agents via CLI or native
 server/router/gitlab-client.js lightweight REST/GraphQL client reading token from OS keychain
 ```
 
+### What the event router watches
+
+On each poll the router reads your pending to-dos, your pipelines that just finished, and the
+activity feed: comments and changes on your open merge requests and issues, mentions of you, and
+anything an agent subscribed to. With `GITLAB_PROJECT_ID` (or `defaultProjectId`) set, the feed
+covers that project only. Without it, the feed covers the projects of your open merge requests and
+issues plus any project a subscription names, up to 20. A project that joins the list later starts
+from that moment, without its older activity.
+
+Events go to the agent whose subscription matches best, otherwise to the coordinator. While there
+are no subscriptions and no coordinator, the router makes no GitLab calls at all. Once an agent
+subscribes or a coordinator is set, it starts again from that moment, so nothing that happened in
+between is sent as a backlog.
+
 ### Commands
 
 ```bash
@@ -349,7 +363,7 @@ The CLI and the event router take each setting from an environment variable firs
 | `GITLAB_HOST`       | GitLab instance origin (https only) | The connected account, else `https://gitlab.com`               |
 | `GITLAB_TOKEN`      | Personal Access Token (`api` scope) | The token saved in Settings → GitLab for that host             |
 | `GITLAB_AUTH`       | `token` or `glab`                   | `glab` for a host without a saved token, if glab logins are on |
-| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional                                                       |
+| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional; without it the router watches your MRs' projects     |
 | `PASEO_BIN`         | Path to Paseo CLI binary            | `paseo`                                                        |
 
 You can also view or set configuration directly via CLI:
