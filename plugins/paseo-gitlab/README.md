@@ -13,8 +13,8 @@ A mini GitLab that lives inside [Paseo](https://getpaseo.com). Your to-dos, issu
 merge requests and review requests in the explorer sidebar; a full merge-request
 review — diff, threads, approvals, pipelines — in the main area; and one button to
 hand any of it to one of your agents. It talks to GitLab's API directly with a
-personal access token kept in the OS keychain, so it needs neither the `glab` CLI
-nor a browser tab.
+personal access token kept in the macOS Keychain (or a private file on other
+systems), so it needs neither the `glab` CLI nor a browser tab.
 
 ![Merge requests, issues and the review diff](docs/screenshots/mr-diff.png)
 
@@ -59,7 +59,9 @@ Requires Paseo `>= 0.9.0` (see `paseo-plugin.json`).
 Open **Settings → GitLab** and paste a personal access token with the `api` scope.
 The token is checked against GitLab before anything is stored; a typo, an expired
 token or one without `api` is reported on the spot. Once it is accepted the token
-goes into the OS keychain and never reaches the plugin's client side again.
+is stored on the daemon machine and never reaches the plugin's client side again:
+in the Keychain on macOS, and elsewhere in a file only your user can read
+(`$XDG_STATE_HOME/paseo-gitlab/token-<host>`, by default under `~/.local/state`).
 
 The connect form links straight to GitLab's token page with the name and scope
 pre-filled, so creating the right token is one click.
@@ -234,20 +236,27 @@ GitLab URL or a few words after `@GitLab` in any composer to attach an issue or 
 ## Several GitLab accounts
 
 Connect more than one GitLab — for example a company server and `gitlab.com`. Each
-gets its own token in the keychain. A workspace automatically uses the GitLab its
+gets its own token in the token store. A workspace automatically uses the GitLab its
 `origin` remote points at; when more than one is connected, the panel header shows
 a switcher to pick another for that workspace. Each account's data is cached
 separately, so two workspaces on two GitLabs never mix.
 
 ## Security
 
-- The token is verified, then stored in the OS keychain (on macOS via `security`,
-  one item per host); it is written through stdin, never through argv, and never
-  crosses to the client side.
-- Only **https** hosts are accepted — the token travels in every request.
+- The token is verified, then stored on the daemon machine and never crosses to the
+  client side. On macOS it goes into the Keychain via `security`, one item per host,
+  written through stdin, never through argv. Elsewhere there is no keychain
+  integration yet: it is a plain-text file with mode `0600` in
+  `$XDG_STATE_HOME/paseo-gitlab/` (default `~/.local/state/paseo-gitlab/`).
+- Only **https** hosts are accepted, in the UI, the CLI and the event router — the
+  token travels in every request.
+- The token is only ever sent to the connected host. The CLI's `api` command and the
+  MCP tool `gitlab_api_call` reject URLs on other hosts, and redirects are followed
+  only within that host.
 - Avatars and uploaded images are fetched server-side and only from the connected
-  host; images are identified by their magic bytes, SVG is never inlined, and note
-  HTML is sanitised against an allowlist.
+  host, up to 5 MB; images are identified by their magic bytes, SVG is never inlined,
+  and note HTML is sanitised against an allowlist. Images on other hosts are shown
+  as a link and never loaded, so a commenter cannot track who reads a note.
 - Writes in the test suite run only against a fake endpoint or non-existent ids;
   the tests never touch a real GitLab.
 
@@ -308,22 +317,31 @@ gitlab mcp
 
 ### Configuration & Environment Variables
 
-The CLI and the event router read configuration from `~/.config/gitlab-router/config.json`, or environment variables:
+The CLI and the event router take each setting from an environment variable first, then from
+`~/.config/gitlab-router/config.json`, then from the account connected in **Settings → GitLab**:
 
-| Variable            | Description                         | Default                                                |
-| ------------------- | ----------------------------------- | ------------------------------------------------------ |
-| `GITLAB_HOST`       | GitLab instance origin              | `https://gitlab.com`                                   |
-| `GITLAB_TOKEN`      | Personal Access Token (`api` scope) | Read from OS Keychain (macOS `paseo-gitlab`) or config |
-| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional                                               |
-| `PASEO_BIN`         | Path to Paseo CLI binary            | `paseo`                                                |
+| Variable            | Description                         | Default                                            |
+| ------------------- | ----------------------------------- | -------------------------------------------------- |
+| `GITLAB_HOST`       | GitLab instance origin (https only) | The connected account, else `https://gitlab.com`   |
+| `GITLAB_TOKEN`      | Personal Access Token (`api` scope) | The token saved in Settings → GitLab for that host |
+| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional                                           |
+| `PASEO_BIN`         | Path to Paseo CLI binary            | `paseo`                                            |
 
 You can also view or set configuration directly via CLI:
 
 ```bash
 ./bin/gitlab.js config host="https://gitlab.example.com"
-./bin/gitlab.js config token="glpat-..."
 ./bin/gitlab.js config defaultProjectId=123
 ```
+
+`gitlab config` prints the token as `<redacted>`. You can store a token with
+`config token=...`; the file is written with mode `0600`, but prefer connecting in
+Settings → GitLab or `GITLAB_TOKEN`.
+
+The MCP tool `gitlab_api_call` can call any endpoint the token allows, including
+`DELETE`. Only give the MCP server to agents you would trust with the token's `api`
+scope. Event content routed to agents is written by other GitLab users and should be
+treated as untrusted input.
 
 ### MCP Server Setup
 
