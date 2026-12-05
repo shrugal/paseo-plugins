@@ -38,9 +38,6 @@
     "daemon": "node ./bin/gitlab.js daemon",
     "mcp": "node ./bin/gitlab.js mcp"
   },
-  "dependencies": {
-    "paseo-fleet-kit": "*"
-  },
   "main": "server/router/index.js",
   "keywords": [
     "gitlab",

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateSnapshotDocument } from "paseo-fleet-kit";
+import { validateSnapshotDocument } from "../server/vendor/paseo-fleet-kit/src/index.js";
 import { GitLabSnapshot } from "../server/router/snapshot.js";
 
 function createFakeClient({ failing = [] } = {}) {

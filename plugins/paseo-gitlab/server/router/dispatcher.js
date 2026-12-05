@@ -1,4 +1,8 @@
-import { BaseEventDispatcher, createChannelEvent, requireChannelValue } from "paseo-fleet-kit";
+import {
+  BaseEventDispatcher,
+  createChannelEvent,
+  requireChannelValue,
+} from "../vendor/paseo-fleet-kit/src/index.js";
 import { SubscriptionRegistry } from "./subscriptions.js";
 import { loadConfig } from "./config.js";
 

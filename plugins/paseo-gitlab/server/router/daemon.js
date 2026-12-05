@@ -1,5 +1,5 @@
 import path from "node:path";
-import { createDaemonStateStore } from "paseo-fleet-kit";
+import { createDaemonStateStore } from "../vendor/paseo-fleet-kit/src/index.js";
 import { GitLabClient } from "./gitlab-client.js";
 import { GitLabEventDispatcher } from "./dispatcher.js";
 import { SubscriptionRegistry } from "./subscriptions.js";

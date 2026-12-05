@@ -1,5 +1,5 @@
 import path from "node:path";
-import { BaseSubscriptionRegistry, defaultRouterDirectory } from "paseo-fleet-kit";
+import { BaseSubscriptionRegistry, defaultRouterDirectory } from "../vendor/paseo-fleet-kit/src/index.js";
 
 export class SubscriptionRegistry extends BaseSubscriptionRegistry {
   constructor(filePath = path.join(defaultRouterDirectory("gitlab-router"), "subscriptions.json")) {

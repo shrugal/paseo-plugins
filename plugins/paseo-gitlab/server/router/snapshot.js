@@ -3,7 +3,7 @@ import {
   createChannelEvent,
   mergeChannelEventsByUrn,
   requireChannelValue,
-} from "paseo-fleet-kit";
+} from "../vendor/paseo-fleet-kit/src/index.js";
 
 const MR_ROLE_KINDS = {
   reviewer: "mr_review_requested",
