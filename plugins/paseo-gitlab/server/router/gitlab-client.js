@@ -6,6 +6,16 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const MAX_REDIRECTS = 3;
 const ABSOLUTE_URL = /^[a-z][a-z0-9+.-]*:/i;
 
+// The instance-wide /issues and /merge_requests lists no longer accept scope=all; they only list the
+// signed-in user's own items, which is all the router asks them for.
+function listScope(projectId, { authorUsername, assigneeUsername, reviewerUsername }) {
+  if (projectId) return "all";
+  if (authorUsername) return "created_by_me";
+  if (assigneeUsername) return "assigned_to_me";
+  if (reviewerUsername) return "reviews_for_me";
+  return null;
+}
+
 export class GitLabClient {
   constructor(config, { glabFetch = createGlabFetch() } = {}) {
     this.glabFetch = glabFetch;
@@ -155,7 +165,8 @@ export class GitLabClient {
     reviewerUsername,
     perPage = 50,
   } = {}) {
-    const params = { state: "opened", scope: "all", per_page: perPage };
+    const scope = listScope(projectId, { authorUsername, assigneeUsername, reviewerUsername });
+    const params = { state: "opened", per_page: perPage, ...(scope ? { scope } : {}) };
     if (authorUsername) params.author_username = authorUsername;
     if (assigneeUsername) params.assignee_username = assigneeUsername;
     if (reviewerUsername) params.reviewer_username = reviewerUsername;
@@ -169,7 +180,8 @@ export class GitLabClient {
     assigneeUsername,
     perPage = 50,
   } = {}) {
-    const params = { state: "opened", scope: "all", per_page: perPage };
+    const scope = listScope(projectId, { authorUsername, assigneeUsername });
+    const params = { state: "opened", per_page: perPage, ...(scope ? { scope } : {}) };
     if (authorUsername) params.author_username = authorUsername;
     if (assigneeUsername) params.assignee_username = assigneeUsername;
     const path = projectId ? `projects/${encodeURIComponent(projectId)}/issues` : "issues";

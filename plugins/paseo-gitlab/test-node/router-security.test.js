@@ -233,3 +233,33 @@ describe("router with glab", () => {
     }
   });
 });
+
+describe("GitLabClient list scopes", () => {
+  test("instance-wide lists ask for the signed-in user's items instead of scope=all", async () => {
+    const { client, calls, restore } = clientWith(() => json([]));
+    try {
+      await client.getOpenedIssues({ projectId: null, assigneeUsername: "me" });
+      await client.getOpenedIssues({ projectId: null, authorUsername: "me" });
+      await client.getOpenedMergeRequests({ projectId: null, reviewerUsername: "me" });
+      await client.getOpenedMergeRequests({ projectId: null, authorUsername: "me" });
+      const scopes = calls.map((call) => new URL(call.url).searchParams.get("scope"));
+      assert.deepEqual(scopes, ["assigned_to_me", "created_by_me", "reviews_for_me", "created_by_me"]);
+      assert.equal(new URL(calls[0].url).pathname, "/api/v4/issues");
+    } finally {
+      restore();
+    }
+  });
+
+  test("project lists keep scope=all", async () => {
+    const { client, calls, restore } = clientWith(() => json([]));
+    try {
+      await client.getOpenedIssues({ projectId: 12, assigneeUsername: "someone" });
+      const url = new URL(calls[0].url);
+      assert.equal(url.pathname, "/api/v4/projects/12/issues");
+      assert.equal(url.searchParams.get("scope"), "all");
+      assert.equal(url.searchParams.get("assignee_username"), "someone");
+    } finally {
+      restore();
+    }
+  });
+});
