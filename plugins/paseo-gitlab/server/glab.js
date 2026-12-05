@@ -179,11 +179,23 @@ export function parseGlabAuthStatus(text) {
   return hosts;
 }
 
+function glabProblem(output) {
+  const detail = output
+    .replace(ANSI, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^[a-z0-9.-]+$/i.test(line))
+    .join(" ")
+    .slice(0, 240);
+  return detail ? `glab found no usable login: ${detail}` : "glab is not signed in to any GitLab.";
+}
+
 export async function listGlabHosts({ run = runGlab } = {}) {
   try {
     const result = await run(["auth", "status"], { signal: AbortSignal.timeout(15_000) });
-    const hosts = parseGlabAuthStatus(`${result.stdout.toString("utf8")}\n${result.stderr}`);
-    return { hosts, error: hosts.length ? null : "glab is not signed in to any GitLab." };
+    const output = `${result.stdout.toString("utf8")}\n${result.stderr}`;
+    const hosts = parseGlabAuthStatus(output);
+    return { hosts, error: hosts.length ? null : glabProblem(output) };
   } catch (error) {
     return { hosts: [], error: error instanceof Error ? error.message : String(error) };
   }

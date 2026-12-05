@@ -1,11 +1,13 @@
 import { settingsRpc, type PluginCleanup } from "@getpaseo/plugin";
 import type { PluginClientContext, PluginWorkspacePanelContribution } from "@getpaseo/plugin/client";
+import { watchConnection } from "./client/connection-watch";
 import { startHeaderButtons } from "./client/header-buttons";
 import {
   BOARD_PANEL_ID,
   DIFF_PANEL_ID,
   ITEM_PANEL_ID,
   ITEM_PANEL_PARAMS,
+  notifyAccountsChanged,
   onAccountsChanged,
   PANEL_ID,
   REPO_PANEL_ID,
@@ -124,18 +126,16 @@ export default function contribute(client: PluginClientContext) {
     explorerOn = enabled;
     apply();
   };
-  const readConnected = () =>
-    client
-      .rpc(accountsRpc, {})
-      .then((accounts) => accounts.hosts.length > 0)
-      .catch(() => true)
-      .then((next) => {
-        connected = next;
-        apply();
-      });
   setExplorerToggle(setExplorerEnabled);
-  const stopWatchingAccounts = onAccountsChanged(() => void readConnected());
-  void readConnected();
+  const connection = watchConnection({
+    readHosts: () => client.rpc(accountsRpc, {}).then((accounts) => accounts.hosts),
+    onConnected: (next) => {
+      connected = next;
+      apply();
+    },
+    onHostsChanged: notifyAccountsChanged,
+  });
+  const stopWatchingAccounts = onAccountsChanged(() => void connection.refresh({ announce: false }));
   const removeSettingsScreen = client.addSettingsScreen({
     id: SETTINGS_ID,
     title: "GitLab",
@@ -153,6 +153,7 @@ export default function contribute(client: PluginClientContext) {
 
   return () => {
     stopWatchingAccounts();
+    connection.stop();
     setExplorerEnabled(false);
     setExplorerToggle(null);
     removeSettingsScreen();

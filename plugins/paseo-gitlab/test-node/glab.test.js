@@ -158,10 +158,20 @@ describe("glab logins", () => {
       hosts: ["https://gitlab.com", "https://gitlab.example.com"],
       error: null,
     });
-    const none = async () => ({ code: 1, stdout: Buffer.alloc(0), stderr: "No GitLab instances configured" });
-    assert.deepEqual(await listGlabHosts({ run: none }), {
+    const silent = async () => ({ code: 1, stdout: Buffer.alloc(0), stderr: "" });
+    assert.deepEqual(await listGlabHosts({ run: silent }), {
       hosts: [],
       error: "glab is not signed in to any GitLab.",
+    });
+    const unreadable = async () => ({
+      code: 1,
+      stdout: Buffer.alloc(0),
+      stderr: "failed to read configuration: open /home/u/.config/glab-cli/config.yml: permission denied\n",
+    });
+    assert.deepEqual(await listGlabHosts({ run: unreadable }), {
+      hosts: [],
+      error:
+        "glab found no usable login: failed to read configuration: open /home/u/.config/glab-cli/config.yml: permission denied",
     });
     const missing = async () => {
       throw new Error("glab is not installed or not on the PATH of the Paseo daemon.");
