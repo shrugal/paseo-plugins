@@ -18,6 +18,8 @@ import {
   authConnectRpc,
   authDisconnectRpc,
   authStatusRpc,
+  useGlabRpc,
+  type AccountList,
   type AuthStatus,
 } from "../../shared/contract";
 import { cronError } from "../../shared/cron";
@@ -119,14 +121,6 @@ function tokenPageUrl(host: string): string {
   return `${host.replace(/\/+$/, "")}/-/user_settings/personal_access_tokens?name=Paseo&scopes=api`;
 }
 
-function hostnameOf(host: string): string {
-  try {
-    return new URL(host.trim()).host || "gitlab.com";
-  } catch {
-    return "gitlab.com";
-  }
-}
-
 function daysUntil(iso: string): number {
   return Math.ceil((new Date(`${iso}T23:59:59Z`).getTime() - Date.now()) / 86_400_000);
 }
@@ -191,14 +185,12 @@ function ConnectForm({
   error,
 }: {
   status: Extract<AuthStatus, { connected: false }> | undefined;
-  onConnect: (input: { host: string; token?: string; method: "token" | "glab" }) => void;
+  onConnect: (input: { host: string; token: string }) => void;
   busy: boolean;
   error: string | null;
 }) {
   const [host, setHost] = useState(status?.host ?? DEFAULT_HOST);
   const [token, setToken] = useState("");
-  const [useGlab, setUseGlab] = useState(false);
-  const problem = error ?? status?.error ?? null;
   return (
     <SettingsCard>
       <SettingsInput
@@ -209,45 +201,59 @@ function ConnectForm({
         onChangeText={setHost}
         disabled={busy}
       />
-      <SettingsSwitch
-        label="Sign in with the glab CLI"
-        hint={`Uses glab's login instead of a token. Sign in first: glab auth login --hostname ${hostnameOf(host)}`}
-        value={useGlab}
+      <SettingsInput
+        label="Personal access token"
+        hint="Scope: api. Stored in the macOS Keychain or, on other systems, a private file. Never shown again."
+        placeholder="glpat-…"
+        secureTextEntry
+        onChangeText={setToken}
         disabled={busy}
-        onValueChange={setUseGlab}
+        error={error ?? status?.error ?? null}
       />
-      {useGlab ? (
-        <SettingsAction
-          label="Connect"
-          hint="Checks that glab is signed in to this GitLab."
-          error={problem}
-          actionLabel={busy ? "Connecting…" : "Connect"}
-          onPress={() => onConnect({ host, method: "glab" })}
-          disabled={busy || !host.trim()}
-        />
-      ) : (
-        <>
-          <SettingsInput
-            label="Personal access token"
-            hint="Scope: api. Stored in the macOS Keychain or, on other systems, a private file. Never shown again."
-            placeholder="glpat-…"
-            secureTextEntry
-            onChangeText={setToken}
-            disabled={busy}
-            error={problem}
-          />
-          <SettingsRow label="Need a token?">
-            <ExternalLink href={tokenPageUrl(host || DEFAULT_HOST)}>Create one in GitLab</ExternalLink>
-          </SettingsRow>
-          <SettingsAction
-            label="Connect"
-            hint="Checks the token with GitLab before saving it."
-            actionLabel={busy ? "Connecting…" : "Connect"}
-            onPress={() => onConnect({ host, token, method: "token" })}
-            disabled={busy || !token.trim() || !host.trim()}
-          />
-        </>
-      )}
+      <SettingsRow label="Need a token?">
+        <ExternalLink href={tokenPageUrl(host || DEFAULT_HOST)}>Create one in GitLab</ExternalLink>
+      </SettingsRow>
+      <SettingsAction
+        label="Connect"
+        hint="Checks the token with GitLab before saving it."
+        actionLabel={busy ? "Connecting…" : "Connect"}
+        onPress={() => onConnect({ host, token })}
+        disabled={busy || !token.trim() || !host.trim()}
+      />
+    </SettingsCard>
+  );
+}
+
+function GlabOption({
+  glab,
+  styles,
+  onChanged,
+}: {
+  glab: AccountList["glab"];
+  styles: Styles;
+  onChanged: () => void;
+}) {
+  const setUseGlab = useRpc(useGlabRpc);
+  const toggle = useMutation({ mutationFn: setUseGlab, onSuccess: onChanged });
+  const found = glab.hosts.map((host) => new URL(host).host).join(", ");
+  return (
+    <SettingsCard>
+      <SettingsSwitch
+        label="Use glab CLI logins"
+        hint="Every GitLab the glab CLI is signed in to works without adding it here. Accounts added here keep their token."
+        value={glab.enabled}
+        disabled={toggle.isPending}
+        onValueChange={(enabled) => toggle.mutate({ enabled })}
+      />
+      {glab.enabled ? (
+        <SettingsRow
+          label="Signed in through glab"
+          hint={found ? undefined : "Sign in with: glab auth login --hostname <host>"}
+          error={glab.error ?? (toggle.error instanceof Error ? toggle.error.message : null)}
+        >
+          <Text style={styles.text}>{found || "None"}</Text>
+        </SettingsRow>
+      ) : null}
     </SettingsCard>
   );
 }
@@ -321,7 +327,8 @@ export function GitLabSettings({ theme }: PluginSurfaceProps) {
       toast.show("Connected to GitLab", { variant: "success" });
     },
   });
-  const hosts = accounts.data?.hosts ?? [];
+  const saved = accounts.data?.saved ?? [];
+  const viaGlab = accounts.data?.glab.hosts ?? [];
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
@@ -335,10 +342,10 @@ export function GitLabSettings({ theme }: PluginSurfaceProps) {
           </View>
         ) : (
           <View style={{ gap: 12 }}>
-            {hosts.map((host) => (
+            {saved.map((host) => (
               <AccountCard key={host} host={host} styles={styles} onChanged={onChanged} />
             ))}
-            {hosts.length === 0 || adding ? (
+            {(saved.length === 0 && viaGlab.length === 0) || adding ? (
               <ConnectForm
                 status={undefined}
                 onConnect={(input) => connect.mutate(input)}
@@ -348,13 +355,16 @@ export function GitLabSettings({ theme }: PluginSurfaceProps) {
             ) : (
               <SettingsCard>
                 <SettingsAction
-                  label="Another GitLab"
+                  label={saved.length === 0 ? "GitLab with a token" : "Another GitLab"}
                   hint="Each workspace uses the GitLab its origin points at; the panel lets you pick another."
                   actionLabel="Add"
                   onPress={() => setAdding(true)}
                 />
               </SettingsCard>
             )}
+            {accounts.data ? (
+              <GlabOption glab={accounts.data.glab} styles={styles} onChanged={onChanged} />
+            ) : null}
           </View>
         )}
       </SettingsSection>

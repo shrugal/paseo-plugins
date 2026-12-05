@@ -3,7 +3,8 @@ import { connect, defaultAuthDeps, disconnect } from "./server/auth";
 import { createHandlers } from "./server/handlers";
 import { withDemo } from "./server/demo";
 import { startEventRouter } from "./server/event-router";
-import { readAccounts, withAccount } from "./server/state";
+import { forgetGlabLogins, listAccounts } from "./server/accounts";
+import { setUseGlab, withAccount } from "./server/state";
 import { hostForDirectory } from "./server/workspace";
 import {
   addCodeCommentRpc,
@@ -32,6 +33,7 @@ import {
   authStatusRpc,
   clientLogRpc,
   accountsRpc,
+  useGlabRpc,
   aheadBehindRpc,
   boardCardsRpc,
   boardColumnsRpc,
@@ -84,12 +86,16 @@ export default function contribute(server: PluginServerContext) {
       return withAccount(account, () => handler(rest as typeof input, context));
     });
   handle(accountsRpc, async (input) => {
-    const { hosts, active } = readAccounts();
+    const accounts = await listAccounts();
     return {
-      hosts,
-      active,
-      forDirectory: input.directory ? await hostForDirectory(input.directory, hosts) : null,
+      ...accounts,
+      forDirectory: input.directory ? await hostForDirectory(input.directory, accounts.hosts) : null,
     };
+  });
+  handle(useGlabRpc, async ({ enabled }) => {
+    setUseGlab(enabled);
+    forgetGlabLogins();
+    return listAccounts();
   });
   handle(authStatusRpc, handlers.status);
   handle(authConnectRpc, (input) => connect(deps, input));

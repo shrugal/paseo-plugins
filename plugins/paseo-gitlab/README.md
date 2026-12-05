@@ -66,13 +66,15 @@ in the Keychain on macOS, and elsewhere in a file only your user can read
 The connect form links straight to GitLab's token page with the name and scope
 pre-filled, so creating the right token is one click.
 
-### Or sign in with glab
+### Or use your glab logins
 
-If the [`glab` CLI](https://gitlab.com/gitlab-org/cli) is installed on the daemon machine
-and signed in (`glab auth login --hostname <host>`), switch on **Sign in with the glab CLI**
-instead of pasting a token. The plugin checks that glab can reach the host, then saves only
-the host: every request for it runs `glab api`, which adds glab's own credentials. The plugin
-stores no token for that host, and disconnecting leaves glab signed in.
+If the [`glab` CLI](https://gitlab.com/gitlab-org/cli) is installed on the daemon machine and
+signed in (`glab auth login --hostname <host>`), switch on **Use glab CLI logins** in
+**Settings → GitLab**. It is off by default. Once on, every GitLab glab is signed in to counts as
+connected, with nothing to add: the plugin reads the list from `glab auth status` (at most once a
+minute) and sends each request for those hosts through `glab api`, which adds glab's own
+credentials. The plugin stores no token for them. A GitLab you also added with a token keeps
+using its token. Settings shows which hosts glab is signed in to.
 
 glab must be on the `PATH` of the Paseo daemon. The plugin hides `GITLAB_TOKEN`,
 `GITLAB_ACCESS_TOKEN`, `OAUTH_TOKEN`, `GITLAB_HOST` and `GL_HOST` from glab, so glab always uses
@@ -254,7 +256,8 @@ GitLab URL or a few words after `@GitLab` in any composer to attach an issue or 
 ## Several GitLab accounts
 
 Connect more than one GitLab — for example a company server and `gitlab.com`. Each
-gets its own token in the token store, or uses glab, chosen per host. A workspace automatically uses the GitLab its
+gets its own token in the token store; with glab logins on, every host glab is signed in to
+joins them. A workspace automatically uses the GitLab its
 `origin` remote points at; when more than one is connected, the panel header shows
 a switcher to pick another for that workspace. Each account's data is cached
 separately, so two workspaces on two GitLabs never mix.
@@ -341,13 +344,13 @@ gitlab mcp
 The CLI and the event router take each setting from an environment variable first, then from
 `~/.config/gitlab-router/config.json`, then from the account connected in **Settings → GitLab**:
 
-| Variable            | Description                         | Default                                            |
-| ------------------- | ----------------------------------- | -------------------------------------------------- |
-| `GITLAB_HOST`       | GitLab instance origin (https only) | The connected account, else `https://gitlab.com`   |
-| `GITLAB_TOKEN`      | Personal Access Token (`api` scope) | The token saved in Settings → GitLab for that host |
-| `GITLAB_AUTH`       | `token` or `glab`                   | `glab` if the host was connected with glab         |
-| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional                                           |
-| `PASEO_BIN`         | Path to Paseo CLI binary            | `paseo`                                            |
+| Variable            | Description                         | Default                                                        |
+| ------------------- | ----------------------------------- | -------------------------------------------------------------- |
+| `GITLAB_HOST`       | GitLab instance origin (https only) | The connected account, else `https://gitlab.com`               |
+| `GITLAB_TOKEN`      | Personal Access Token (`api` scope) | The token saved in Settings → GitLab for that host             |
+| `GITLAB_AUTH`       | `token` or `glab`                   | `glab` for a host without a saved token, if glab logins are on |
+| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional                                                       |
+| `PASEO_BIN`         | Path to Paseo CLI binary            | `paseo`                                                        |
 
 You can also view or set configuration directly via CLI:
 
@@ -357,8 +360,9 @@ You can also view or set configuration directly via CLI:
 ```
 
 With `GITLAB_AUTH=glab` (or `config auth=glab`) every request goes through `glab api` and no
-token is read. Without it, a token from `GITLAB_TOKEN` or the config file wins over a host
-connected with glab in Settings.
+token is read. Without it, a token from `GITLAB_TOKEN` or the config file wins, then a token saved
+in Settings, then glab if **Use glab CLI logins** is on. With that option on and no account saved,
+the CLI and the router use glab's default host (`glab config get host`).
 
 `gitlab config` prints the token as `<redacted>`. You can store a token with
 `config token=...`; the file is written with mode `0600`, but prefer connecting in

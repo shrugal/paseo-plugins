@@ -162,3 +162,29 @@ export function createGlabFetch({ run = runGlab } = {}) {
     }
   };
 }
+
+export function parseGlabAuthStatus(text) {
+  const clean = String(text).replace(ANSI, "");
+  const insecure = new Set(
+    [...clean.matchAll(/API calls for (\S+) are made over (\w+) protocol/g)]
+      .filter((match) => match[2].toLowerCase() !== "https")
+      .map((match) => match[1].toLowerCase()),
+  );
+  const hosts = [];
+  for (const match of clean.matchAll(/Logged in to (\S+) as /g)) {
+    const host = match[1].toLowerCase();
+    const origin = `https://${host}`;
+    if (!insecure.has(host) && !hosts.includes(origin)) hosts.push(origin);
+  }
+  return hosts;
+}
+
+export async function listGlabHosts({ run = runGlab } = {}) {
+  try {
+    const result = await run(["auth", "status"], { signal: AbortSignal.timeout(15_000) });
+    const hosts = parseGlabAuthStatus(`${result.stdout.toString("utf8")}\n${result.stderr}`);
+    return { hosts, error: hosts.length ? null : "glab is not signed in to any GitLab." };
+  } catch (error) {
+    return { hosts: [], error: error instanceof Error ? error.message : String(error) };
+  }
+}

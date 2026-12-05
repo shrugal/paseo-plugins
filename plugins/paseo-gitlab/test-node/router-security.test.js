@@ -178,26 +178,60 @@ describe("router config", () => {
 
 describe("router with glab", () => {
   const state = () => path.join(process.env.XDG_STATE_HOME, "paseo-gitlab");
+  const writeState = (accounts) => {
+    fs.mkdirSync(state(), { recursive: true });
+    fs.writeFileSync(path.join(state(), "config.json"), JSON.stringify(accounts));
+  };
   beforeEach(() => {
     fs.rmSync(path.dirname(getConfigPath()), { recursive: true, force: true });
     fs.rmSync(process.env.XDG_STATE_HOME, { recursive: true, force: true });
-    fs.mkdirSync(state(), { recursive: true });
-    fs.writeFileSync(
-      path.join(state(), "config.json"),
-      JSON.stringify({ hosts: [HOST], active: HOST, glab: [HOST] }),
-    );
   });
   afterEach(() => {
     for (const name of ["GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_AUTH"]) delete process.env[name];
   });
 
-  test("a host the plugin UI signed in with glab uses glab and no token", () => {
+  test("with glab logins on, a host without a saved token uses glab", () => {
+    writeState({ hosts: ["https://saved.example.com"], active: "https://saved.example.com", useGlab: true });
+    process.env.GITLAB_HOST = HOST;
     const config = loadConfig();
+    assert.equal(config.host, HOST);
     assert.equal(config.auth, "glab");
     assert.equal(config.token, null);
   });
 
-  test("an explicit token wins over the plugin UI, and GITLAB_AUTH=glab wins over a token", () => {
+  test("a host with a saved token keeps it, and glab logins off means tokens only", () => {
+    writeState({ hosts: [HOST], active: HOST, useGlab: true });
+    assert.equal(loadConfig().auth, "token");
+    writeState({ hosts: [], active: null, useGlab: false });
+    process.env.GITLAB_HOST = HOST;
+    assert.equal(loadConfig().auth, "token");
+  });
+
+  test("without a saved account the router watches glab's default host", () => {
+    writeState({ hosts: [], active: null, useGlab: true });
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-gitlab-glab-"));
+    fs.writeFileSync(
+      path.join(bin, "glab"),
+      `#!${process.execPath}\nprocess.stdout.write("gitlab.example.com\\n");\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const savedPath = process.env.PATH;
+    process.env.PATH = bin;
+    try {
+      const config = loadConfig();
+      assert.equal(config.host, HOST);
+      assert.equal(config.auth, "glab");
+    } finally {
+      process.env.PATH = savedPath;
+      fs.rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  test("an explicit token wins over glab logins, and GITLAB_AUTH=glab wins over a token", () => {
+    writeState({ hosts: [], active: null, useGlab: true });
+    process.env.GITLAB_HOST = HOST;
     process.env.GITLAB_TOKEN = "env-token";
     assert.deepEqual([loadConfig().auth, loadConfig().token], ["token", "env-token"]);
     process.env.GITLAB_AUTH = "glab";

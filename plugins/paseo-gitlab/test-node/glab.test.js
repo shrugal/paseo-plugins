@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const { createGlabFetch, parseGlabResponse, runGlab } = await import("../server/glab.js");
+const { createGlabFetch, listGlabHosts, parseGlabAuthStatus, parseGlabResponse, runGlab } =
+  await import("../server/glab.js");
 
 const HOST = "https://gitlab.example.com";
 
@@ -129,6 +130,43 @@ describe("glab fetch", () => {
     assert.equal(parsed.headers.get("x-next-page"), "2");
     assert.equal(parsed.body.toString(), "[]");
     assert.equal(parseGlabResponse(Buffer.from("not http")), null);
+  });
+});
+
+describe("glab logins", () => {
+  const STATUS = [
+    "gitlab.com",
+    "  \u2713 Logged in to gitlab.com as someone (keyring)",
+    "  \u2713 API calls for gitlab.com are made over https protocol.",
+    "gitlab.example.com",
+    "  \x1b[32m\u2713\x1b[0m Logged in to gitlab.example.com as someone (config.yml)",
+    "  \u2713 API calls for gitlab.example.com are made over https protocol.",
+    "insecure.example.com",
+    "  \u2713 Logged in to insecure.example.com as someone (config.yml)",
+    "  \u2713 API calls for insecure.example.com are made over http protocol.",
+    "broken.example.com",
+    "  x broken.example.com: API call failed: 401 Unauthorized",
+  ].join("\n");
+
+  test("lists the https hosts glab is signed in to", () => {
+    assert.deepEqual(parseGlabAuthStatus(STATUS), ["https://gitlab.com", "https://gitlab.example.com"]);
+  });
+
+  test("reads glab's status from both streams and reports when nothing is signed in", async () => {
+    const run = async () => ({ code: 1, stdout: Buffer.alloc(0), stderr: STATUS });
+    assert.deepEqual(await listGlabHosts({ run }), {
+      hosts: ["https://gitlab.com", "https://gitlab.example.com"],
+      error: null,
+    });
+    const none = async () => ({ code: 1, stdout: Buffer.alloc(0), stderr: "No GitLab instances configured" });
+    assert.deepEqual(await listGlabHosts({ run: none }), {
+      hosts: [],
+      error: "glab is not signed in to any GitLab.",
+    });
+    const missing = async () => {
+      throw new Error("glab is not installed or not on the PATH of the Paseo daemon.");
+    };
+    assert.match((await listGlabHosts({ run: missing })).error, /not installed/);
   });
 });
 

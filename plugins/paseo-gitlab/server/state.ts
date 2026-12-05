@@ -17,7 +17,7 @@ export type AuthMethod = "token" | "glab";
 interface Accounts {
   hosts: string[];
   active: string | null;
-  glab: string[];
+  useGlab: boolean;
 }
 
 function readStateJson(path: string): unknown {
@@ -40,13 +40,13 @@ function readStateJson(path: string): unknown {
 export function readAccounts(): Accounts {
   const content = readStateJson(configFile());
   if (content === undefined) {
-    return { hosts: [], active: null, glab: [] };
+    return { hosts: [], active: null, useGlab: false };
   }
   const parsed = content as {
     host?: unknown;
     hosts?: unknown;
     active?: unknown;
-    glab?: unknown;
+    useGlab?: unknown;
   };
   const hosts = Array.isArray(parsed.hosts)
     ? parsed.hosts.filter((host): host is string => typeof host === "string")
@@ -55,13 +55,14 @@ export function readAccounts(): Accounts {
       : [];
   const active =
     typeof parsed.active === "string" && hosts.includes(parsed.active) ? parsed.active : (hosts[0] ?? null);
-  const glab = Array.isArray(parsed.glab)
-    ? parsed.glab.filter((host): host is string => typeof host === "string" && hosts.includes(host))
-    : [];
-  return { hosts, active, glab };
+  return { hosts, active, useGlab: parsed.useGlab === true };
 }
 
 function writeAccounts(accounts: Accounts): void {
+  if (accounts.hosts.length === 0 && !accounts.useGlab) {
+    rmSync(configFile(), { force: true });
+    return;
+  }
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
   const path = configFile();
   const temporary = `${path}.${process.pid}.tmp`;
@@ -80,31 +81,31 @@ export function readHost(): string | null {
 }
 
 export function authMethodFor(host: string): AuthMethod {
-  return readAccounts().glab.includes(host) ? "glab" : "token";
+  const { hosts, useGlab } = readAccounts();
+  return useGlab && !hosts.includes(host) ? "glab" : "token";
 }
 
-export function writeHost(host: string, method: AuthMethod = "token"): void {
-  const { hosts, glab } = readAccounts();
-  const others = glab.filter((entry) => entry !== host);
+export function setUseGlab(useGlab: boolean): void {
+  writeAccounts({ ...readAccounts(), useGlab });
+}
+
+export function writeHost(host: string): void {
+  const accounts = readAccounts();
   writeAccounts({
-    hosts: hosts.includes(host) ? hosts : [...hosts, host],
+    ...accounts,
+    hosts: accounts.hosts.includes(host) ? accounts.hosts : [...accounts.hosts, host],
     active: host,
-    glab: method === "glab" ? [...others, host] : others,
   });
 }
 
 export function clearHost(): void {
   const current = readHost();
-  const { hosts, active, glab } = readAccounts();
-  const rest = hosts.filter((host) => host !== current);
-  if (rest.length === 0) {
-    rmSync(configFile(), { force: true });
-    return;
-  }
+  const accounts = readAccounts();
+  const rest = accounts.hosts.filter((host) => host !== current);
   writeAccounts({
+    ...accounts,
     hosts: rest,
-    active: active && rest.includes(active) ? active : rest[0]!,
-    glab: glab.filter((host) => rest.includes(host)),
+    active: accounts.active && rest.includes(accounts.active) ? accounts.active : (rest[0] ?? null),
   });
 }
 

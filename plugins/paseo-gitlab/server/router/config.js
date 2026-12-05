@@ -37,10 +37,10 @@ function readJson(file) {
   }
 }
 
-/** The hosts the plugin UI is connected to, which of them is active, and which use glab. */
+/** The hosts the plugin UI saved a token for, which of them is active, and whether glab logins are used. */
 function pluginAccounts() {
   const accounts = readJson(path.join(pluginStateDir(), "config.json"));
-  if (!accounts) return { active: null, glab: [] };
+  if (!accounts) return { hosts: [], active: null, useGlab: false };
   const hosts = Array.isArray(accounts.hosts)
     ? accounts.hosts.filter((host) => typeof host === "string")
     : typeof accounts.host === "string"
@@ -50,8 +50,20 @@ function pluginAccounts() {
     typeof accounts.active === "string" && hosts.includes(accounts.active)
       ? accounts.active
       : (hosts[0] ?? null);
-  const glab = Array.isArray(accounts.glab) ? accounts.glab.filter((host) => hosts.includes(host)) : [];
-  return { active, glab };
+  return { hosts, active, useGlab: accounts.useGlab === true };
+}
+
+/** glab's default host, read from its config without a network call. */
+function glabDefaultHost() {
+  try {
+    return execFileSync("glab", ["config", "get", "host"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    }).trim();
+  } catch {
+    return null;
+  }
 }
 
 function checkAuthMethod(method) {
@@ -109,8 +121,9 @@ function getTokenFromPluginFile(account) {
 
 /**
  * Precedence for each value: environment variable, then ~/.config/gitlab-router/config.json, then
- * the account the plugin UI is connected to. `auth` (GITLAB_AUTH or config.json) picks token or glab
- * explicitly; without it a token from GITLAB_TOKEN or config.json wins over the plugin UI's choice.
+ * the account the plugin UI is connected to, then glab's default host when "Use glab CLI logins" is
+ * on. `auth` (GITLAB_AUTH or config.json) picks token or glab explicitly; without it a token from
+ * GITLAB_TOKEN or config.json wins, then a token saved in the plugin UI, then glab if the option is on.
  * An invalid host or auth does not throw here; it is reported as `configError` and every API request
  * fails with it.
  */
@@ -122,7 +135,13 @@ export function loadConfig() {
   let configError = null;
   let method = null;
   try {
-    host = normalizeHost(process.env.GITLAB_HOST || fileConfig.host || plugin.active || DEFAULT_HOST);
+    host = normalizeHost(
+      process.env.GITLAB_HOST ||
+        fileConfig.host ||
+        plugin.active ||
+        (plugin.useGlab ? glabDefaultHost() : null) ||
+        DEFAULT_HOST,
+    );
     method = checkAuthMethod(process.env.GITLAB_AUTH || fileConfig.auth || null);
   } catch (err) {
     configError = err.message;
@@ -132,7 +151,10 @@ export function loadConfig() {
   let token = null;
   if (!configError) {
     const explicitToken = process.env.GITLAB_TOKEN || fileConfig.token;
-    if (method === "glab" || (method === null && !explicitToken && plugin.glab.includes(host))) {
+    if (
+      method === "glab" ||
+      (method === null && !explicitToken && plugin.useGlab && !plugin.hosts.includes(host))
+    ) {
       auth = "glab";
     } else {
       const account = new URL(host).host;

@@ -1,4 +1,5 @@
 import type { AuthStatus } from "../shared/contract";
+import { listAccounts } from "./accounts";
 import { createGlabFetch } from "./glab.js";
 import { GitLabError, rest, type Connection, type Fetch } from "./gitlab";
 import { defaultSecretStore, type SecretStore } from "./secrets";
@@ -8,10 +9,10 @@ export interface AuthDeps {
   secrets: SecretStore;
   fetch: Fetch;
   readHost: () => string | null;
-  writeHost: (host: string, method?: AuthMethod) => void;
+  writeHost: (host: string) => void;
   clearHost: () => void;
   authMethodFor?: (host: string) => AuthMethod;
-  glabFetch?: Fetch;
+  fallbackHost?: () => Promise<string | null>;
 }
 
 export function routeByAuthMethod(
@@ -26,15 +27,14 @@ export function routeByAuthMethod(
 }
 
 export function defaultAuthDeps(): AuthDeps {
-  const glabFetch = createGlabFetch();
   return {
     secrets: defaultSecretStore(),
-    fetch: routeByAuthMethod(fetch, glabFetch, authMethodFor),
+    fetch: routeByAuthMethod(fetch, createGlabFetch(), authMethodFor),
     readHost,
     writeHost,
     clearHost,
     authMethodFor,
-    glabFetch,
+    fallbackHost: async () => (await listAccounts()).active,
   };
 }
 
@@ -99,7 +99,7 @@ async function describe(connection: Connection, fetchImpl: Fetch): Promise<AuthS
 }
 
 export async function storedConnection(deps: AuthDeps): Promise<Connection | null> {
-  const host = deps.readHost();
+  const host = deps.readHost() ?? (await deps.fallbackHost?.()) ?? null;
   if (!host) {
     return null;
   }
@@ -141,33 +141,9 @@ function notSignedIn(host: string): string {
   return `glab is not signed in to ${accountFor(host)}. Run: glab auth login --hostname ${accountFor(host)}`;
 }
 
-async function connectWithGlab(deps: AuthDeps, host: string): Promise<AuthStatus> {
-  if (!deps.glabFetch) {
-    throw new Error("Signing in with glab is not available here.");
-  }
-  let status: AuthStatus;
-  try {
-    status = await describe({ host, token: "", glab: true }, deps.glabFetch);
-  } catch (error) {
-    if (error instanceof GitLabError && error.status === 401) {
-      throw new Error(notSignedIn(host));
-    }
-    throw error;
-  }
-  await deps.secrets.remove(accountFor(host));
-  deps.writeHost(host, "glab");
-  return status;
-}
-
-export async function connect(
-  deps: AuthDeps,
-  input: { host: string; token?: string; method?: AuthMethod },
-): Promise<AuthStatus> {
+export async function connect(deps: AuthDeps, input: { host: string; token: string }): Promise<AuthStatus> {
   const host = normalizeHost(input.host);
-  if (input.method === "glab") {
-    return connectWithGlab(deps, host);
-  }
-  const token = (input.token ?? "").trim();
+  const token = input.token.trim();
   if (!token) {
     throw new Error("Paste a personal access token.");
   }
@@ -184,7 +160,7 @@ export async function connect(
     throw new Error(`The token needs the "${REQUIRED_SCOPE}" scope to post comments and resolve threads.`);
   }
   await deps.secrets.write(accountFor(host), token);
-  deps.writeHost(host, "token");
+  deps.writeHost(host);
   return status;
 }
 

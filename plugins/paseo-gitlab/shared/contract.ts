@@ -244,11 +244,7 @@ export const authStatusRpc = defineRpc({
 
 export const authConnectRpc = defineRpc({
   name: "auth.connect",
-  input: z.object({
-    host: z.string(),
-    token: z.string().optional(),
-    method: z.enum(["token", "glab"]).optional(),
-  }),
+  input: z.object({ host: z.string(), token: z.string() }),
   output: AuthStatusSchema,
 });
 
@@ -761,14 +757,25 @@ export const deleteBranchRpc = defineRpc({
   output: z.object({ ok: z.literal(true) }),
 });
 
+const AccountsSchema = z.object({
+  hosts: z.array(z.string()),
+  active: z.string().nullable(),
+  saved: z.array(z.string()),
+  glab: z.object({ enabled: z.boolean(), hosts: z.array(z.string()), error: z.string().nullable() }),
+});
+
+export type AccountList = z.output<typeof AccountsSchema>;
+
 export const accountsRpc = defineRpc({
   name: "auth.accounts",
   input: z.object({ directory: z.string().optional() }),
-  output: z.object({
-    hosts: z.array(z.string()),
-    active: z.string().nullable(),
-    forDirectory: z.string().nullable(),
-  }),
+  output: AccountsSchema.extend({ forDirectory: z.string().nullable() }),
+});
+
+export const useGlabRpc = defineRpc({
+  name: "auth.glab",
+  input: z.object({ enabled: z.boolean() }),
+  output: AccountsSchema,
 });
 
 export const BoardSummarySchema = z.object({ id: z.string(), name: z.string(), webUrl: z.string() });

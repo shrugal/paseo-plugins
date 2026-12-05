@@ -9,7 +9,7 @@ In scope:
 
 - storage and handling of the GitLab personal access token (the OS keychain path and the
   server-side connection);
-- how requests are handed to the `glab` CLI for hosts connected with it (arguments, stdin,
+- how requests are handed to the `glab` CLI when glab logins are on (arguments, stdin,
   environment);
 - the sanitiser for GitLab-rendered note and description HTML;
 - the server-side image proxy (avatars and uploaded attachments) and its host allowlist;
@@ -44,8 +44,8 @@ cross-origin redirects. The MCP tool `gitlab_api_call` still allows any method t
 agents that receive routed events see text written by other GitLab users and must be treated as
 exposed to prompt injection.
 
-A host can instead be connected with the `glab` CLI. The plugin then stores no credentials for it
-and sends each API request as `glab api --hostname <host> -- <path>`, with the body on stdin. Only
+With **Use glab CLI logins** on, every host without a saved token uses the `glab` CLI instead. The
+plugin stores no credentials for those hosts, lists them from `glab auth status`, and sends each API request as `glab api --hostname <host> -- <path>`, with the body on stdin. Only
 https URLs under `/api/v4/` and `/api/graphql` on that host are handed to glab, the plugin's own
 `Authorization` and `PRIVATE-TOKEN` headers are dropped, and request data never becomes a glab flag:
 multipart uploads go through a private temporary folder, and form values starting with `@`, which
