@@ -1,3 +1,4 @@
+import type { PluginCleanup } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { connect, defaultAuthDeps, disconnect } from "./server/auth";
 import { createHandlers } from "./server/handlers";
@@ -77,7 +78,7 @@ import {
 } from "./shared/contract";
 import { featureSettings } from "./shared/features";
 
-export default function contribute(server: PluginServerContext) {
+export default function contribute(server: PluginServerContext): PluginCleanup {
   const deps = withDemo(defaultAuthDeps());
   const handlers = createHandlers(deps);
   const handle: PluginServerContext["handle"] = (contract, handler) =>
@@ -167,4 +168,5 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true as const };
   });
   server.registerSettings(featureSettings);
+  return () => {};
 }
