@@ -1,0 +1,36 @@
+{
+  "name": "paseo-prompt-bubble",
+  "version": "0.1.0",
+  "description": "Draws your prompts in Paseo with Markdown, pasted images and annotation cards.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kern0x1b/paseo-plugins.git",
+    "directory": "plugins/paseo-prompt-bubble"
+  },
+  "homepage": "https://github.com/kern0x1b/paseo-plugins/tree/main/plugins/paseo-prompt-bubble#readme",
+  "bugs": {
+    "url": "https://github.com/kern0x1b/paseo-plugins/issues"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./test/loader.mjs --test \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.19.2"
+  }
+}

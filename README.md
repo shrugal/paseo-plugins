@@ -10,10 +10,11 @@ Install any plugin straight from this repository by pointing at its folder:
 paseo plugin add git:kern0x1b/paseo-plugins:plugins/<name>
 ```
 
-| Folder                                         | What it does                                                        |
-| ---------------------------------------------- | ------------------------------------------------------------------- |
-| [`plugins/paseo-gitlab`](plugins/paseo-gitlab) | Mini GitLab in Paseo: explorer UI, CLI, event router and MCP server |
-| [`plugins/paseo-slack`](plugins/paseo-slack)   | Mini Slack in Paseo: Web API access, event router and MCP tools     |
+| Folder                                                       | What it does                                                         |
+| ------------------------------------------------------------ | -------------------------------------------------------------------- |
+| [`plugins/paseo-gitlab`](plugins/paseo-gitlab)               | Mini GitLab in Paseo: explorer UI, CLI, event router and MCP server  |
+| [`plugins/paseo-prompt-bubble`](plugins/paseo-prompt-bubble) | Draws your prompts with Markdown, pasted images and annotation cards |
+| [`plugins/paseo-slack`](plugins/paseo-slack)                 | Mini Slack in Paseo: Web API access, event router and MCP tools      |
 
 Use `--ref <branch|tag|commit>` to pick a version for the first install.
 

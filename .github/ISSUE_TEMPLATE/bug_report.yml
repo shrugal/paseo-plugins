@@ -14,6 +14,7 @@ body:
       options:
         - paseo-gitlab
         - paseo-channels
+        - paseo-prompt-bubble
         - paseo-slack
     validations:
       required: true
