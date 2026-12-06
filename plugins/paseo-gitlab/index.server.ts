@@ -1,5 +1,8 @@
-import type { PluginCleanup } from "@getpaseo/plugin";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginCleanup, PluginRpcContract } from "@getpaseo/plugin";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import type { input as ZodInput, output as ZodOutput, ZodType } from "zod";
+
+type WireInput<Value> = Value extends Uint8Array ? Uint8Array : Value;
 import { connect, defaultAuthDeps, disconnect } from "./server/auth";
 import { createHandlers } from "./server/handlers";
 import { withDemo } from "./server/demo";
@@ -81,7 +84,13 @@ import { featureSettings } from "./shared/features";
 export default function contribute(server: PluginServerContext): PluginCleanup {
   const deps = withDemo(defaultAuthDeps());
   const handlers = createHandlers(deps);
-  const handle: PluginServerContext["handle"] = (contract, handler) =>
+  const handle = <InputSchema extends ZodType, OutputSchema extends ZodType>(
+    contract: PluginRpcContract<InputSchema, OutputSchema>,
+    handler: (
+      input: ZodOutput<InputSchema>,
+      context: PluginHandlerContext,
+    ) => WireInput<ZodInput<OutputSchema>> | Promise<WireInput<ZodInput<OutputSchema>>>,
+  ) =>
     server.handle(contract, (input, context) => {
       const { account, ...rest } = input as { account?: string };
       return withAccount(account, () => handler(rest as typeof input, context));

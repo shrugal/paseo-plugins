@@ -35,7 +35,7 @@ export function useRpc<InputSchema extends ZodType, OutputSchema extends ZodType
   const { account } = useContext(AccountContext);
   return useCallback(
     (input: ZodInput<InputSchema>) =>
-      call((account ? { account, ...(input as object) } : input) as ZodInput<InputSchema>),
+      call((account ? { account, ...(input as object) } : input) as Parameters<typeof call>[0]),
     [call, account],
   );
 }

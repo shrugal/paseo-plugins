@@ -30,6 +30,3 @@ Install the folder by path, then reload after each change:
 paseo plugin install /absolute/path/to/plugins/paseo-prompt-bubble --id prompt-bubble
 paseo plugin reload prompt-bubble
 ```
-
-The plugin pins `@getpaseo/plugin` 0.19.2 as its own dev dependency, because the shared 0.12.0 types
-have neither prompt images nor the `Markdown` component.
