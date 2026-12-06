@@ -1,0 +1,33 @@
+{
+  "name": "paseo-plugin-sync",
+  "version": "0.1.0",
+  "description": "Keeps Paseo plugins and their settings in sync across your hosts, peer to peer.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shrugal/paseo-plugins.git",
+    "directory": "plugins/paseo-plugin-sync"
+  },
+  "homepage": "https://github.com/shrugal/paseo-plugins/tree/main/plugins/paseo-plugin-sync#readme",
+  "bugs": {
+    "url": "https://github.com/shrugal/paseo-plugins/issues"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./test/loader.mjs --test \"test/*.test.ts\""
+  }
+}

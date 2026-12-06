@@ -1,0 +1,184 @@
+import { compareStamps, genesisStamp, HybridClock, type Stamp } from "./clock";
+import {
+  hashValue,
+  isRemoved,
+  parseKey,
+  pluginKey,
+  REMOVED,
+  type Entry,
+  type JsonValue,
+  type Scope,
+} from "./entries";
+
+export interface ReplicaState {
+  version: 1;
+  host: string;
+  clock: { time: number; counter: number };
+  initializedAt: number | null;
+  entries: Record<string, Entry>;
+  observed: Record<string, string>;
+}
+
+export type LocalSnapshot = ReadonlyMap<string, JsonValue>;
+export type Digest = Record<string, Stamp>;
+
+export function emptyState(host: string): ReplicaState {
+  return { version: 1, host, clock: { time: 0, counter: 0 }, initializedAt: null, entries: {}, observed: {} };
+}
+
+export class Replica {
+  readonly host: string;
+  private readonly clock: HybridClock;
+  private readonly entries: Map<string, Entry>;
+  private readonly observed: Map<string, string>;
+  private readonly now: () => number;
+  private initializedAt: number | null;
+
+  constructor(state: ReplicaState, now: () => number = Date.now) {
+    this.host = state.host;
+    this.now = now;
+    this.clock = new HybridClock(state.host, state.clock, now);
+    this.entries = new Map(Object.entries(state.entries));
+    this.observed = new Map(Object.entries(state.observed));
+    this.initializedAt = state.initializedAt;
+  }
+
+  scan(local: LocalSnapshot, scope: Scope): Entry[] {
+    const startedAt = this.initializedAt ?? this.now();
+    const keys = new Set([...local.keys(), ...this.observed.keys()]);
+    for (const key of this.entries.keys()) if (parseKey(key)?.type === "plugin") keys.add(key);
+    const changed: Entry[] = [];
+    for (const key of keys) {
+      if (!scope.includes(key)) {
+        this.observed.set(key, EXCLUDED);
+        continue;
+      }
+      const value = localValue(key, local);
+      if (value === undefined) {
+        this.observed.delete(key);
+        continue;
+      }
+      const hash = hashValue(value);
+      const previous = this.previous(key);
+      this.observed.set(key, hash);
+      if (previous === hash) continue;
+      const entry = this.entries.get(key);
+      if (previous === undefined || previous === EXCLUDED) {
+        if (entry || isRemoved(value)) continue;
+        changed.push(this.put(key, genesisStamp(this.host, startedAt), scope.publish(key, value, undefined)));
+        continue;
+      }
+      if (entry && sameProjection(scope, key, entry.value, value)) continue;
+      changed.push(this.put(key, this.clock.tick(), scope.publish(key, value, entry?.value)));
+    }
+    this.initializedAt = startedAt;
+    return changed;
+  }
+
+  publishAll(local: LocalSnapshot, scope: Scope): Entry[] {
+    const published: Entry[] = [];
+    for (const [key, value] of local) {
+      if (!scope.includes(key) || isRemoved(value)) continue;
+      this.observed.set(key, hashValue(value));
+      published.push(
+        this.put(key, this.clock.tick(), scope.publish(key, value, this.entries.get(key)?.value)),
+      );
+    }
+    return published;
+  }
+
+  receive(incoming: readonly Entry[]): Entry[] {
+    const accepted: Entry[] = [];
+    for (const entry of incoming) {
+      if (!parseKey(entry.key)) continue;
+      this.clock.observe(entry.stamp);
+      const current = this.entries.get(entry.key);
+      if (current && compareStamps(entry.stamp, current.stamp) <= 0) continue;
+      this.entries.set(entry.key, entry);
+      accepted.push(entry);
+    }
+    return accepted;
+  }
+
+  pending(local: LocalSnapshot, scope: Scope): Entry[] {
+    const pending: Entry[] = [];
+    for (const entry of this.entries.values()) {
+      const parsed = parseKey(entry.key);
+      if (!parsed || !scope.includes(entry.key)) continue;
+      if (parsed.type === "settings") {
+        const plugin = local.get(pluginKey(parsed.pluginId));
+        if (plugin === undefined || isRemoved(plugin) || isRemoved(entry.value)) continue;
+      }
+      const value = localValue(entry.key, local);
+      if (value === undefined || !sameProjection(scope, entry.key, entry.value, value)) pending.push(entry);
+    }
+    return pending.sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+  }
+
+  digest(): Digest {
+    return Object.fromEntries([...this.entries].map(([key, entry]) => [key, entry.stamp]));
+  }
+
+  newerThan(digest: Digest): Entry[] {
+    return [...this.entries.values()].filter((entry) => {
+      const known = digest[entry.key];
+      return !known || compareStamps(entry.stamp, known) > 0;
+    });
+  }
+
+  prune(maxAgeMs: number): void {
+    const cutoff = this.now() - maxAgeMs;
+    for (const [key, entry] of this.entries) {
+      if (isRemoved(entry.value) && entry.stamp.time >= 0 && entry.stamp.time < cutoff)
+        this.entries.delete(key);
+    }
+  }
+
+  entry(key: string): Entry | undefined {
+    return this.entries.get(key);
+  }
+
+  all(): Entry[] {
+    return [...this.entries.values()];
+  }
+
+  state(): ReplicaState {
+    return {
+      version: 1,
+      host: this.host,
+      clock: this.clock.last(),
+      initializedAt: this.initializedAt,
+      entries: Object.fromEntries(this.entries),
+      observed: Object.fromEntries(this.observed),
+    };
+  }
+
+  private previous(key: string): string | undefined {
+    const seen = this.observed.get(key);
+    if (seen !== undefined || this.initializedAt === null) return seen;
+    return parseKey(key)?.type === "plugin" ? REMOVED_HASH : undefined;
+  }
+
+  private put(key: string, stamp: Stamp, value: JsonValue): Entry {
+    const entry = { key, stamp, value };
+    this.entries.set(key, entry);
+    return entry;
+  }
+}
+
+const EXCLUDED = "excluded";
+const REMOVED_HASH = hashValue(REMOVED);
+
+function localValue(key: string, local: LocalSnapshot): JsonValue | undefined {
+  const value = local.get(key);
+  if (value !== undefined) return value;
+  return parseKey(key)?.type === "plugin" ? REMOVED : undefined;
+}
+
+function sameProjection(scope: Scope, key: string, a: JsonValue, b: JsonValue): boolean {
+  return hashValue(scope.project(key, a)) === hashValue(scope.project(key, b));
+}
+
+function rank(key: string): number {
+  return parseKey(key)?.type === "plugin" ? 0 : 1;
+}

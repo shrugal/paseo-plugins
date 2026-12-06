@@ -1,0 +1,58 @@
+# Plugin sync
+
+Plugin sync keeps your plugins and their settings the same on every host you link in Paseo. Install,
+update, turn off or remove a plugin on one host, or change its settings, and the other hosts follow
+within a second or two.
+
+## What it syncs
+
+- **Plugins from the store, a Git source or npm.** The exact revision is kept: a Git plugin is updated
+  to the same commit and an npm plugin to the same version. Store plugins update to the store's
+  reviewed version. Whether a plugin is on or off is synced too.
+- **Their settings.** Each plugin's saved settings, one group at a time. They are saved through the
+  plugin itself, so open settings screens update.
+
+Plugins installed from a local folder are not synced, since the folder only exists on one host.
+Plugin sync's own settings always stay on each host.
+
+## How it works
+
+- **No central server.** Hosts talk over the links you already set up in Paseo's host settings or with
+  `paseo host add`, with Paseo's own pairing and encryption. A change reaches hosts that are only linked
+  through another host, too.
+- **The newest change wins.** Every plugin and every settings group carries a timestamp. When two hosts
+  changed the same thing, the later change replaces the other. Nothing is merged.
+- **Existing setups.** What a host already has when you turn Plugin sync on counts as older than any
+  change made after that. Among such setups, the host that turned sync on first wins, so a new host
+  takes on your current plugins and only adds plugins the others do not have yet. **Publish this host's
+  setup** makes one host's setup the newest on purpose.
+- **Offline hosts catch up.** When a link comes back, both hosts compare what they have and send each
+  other what is missing.
+
+## Setup
+
+Requires Paseo 0.19.0 or later.
+
+1. Link your hosts in Paseo's host settings, or run `paseo host add <connection>` on one of them.
+2. Install Plugin sync on each host.
+3. Open **Settings → Plugin sync** to see the linked hosts, choose which plugins and settings to sync,
+   and follow what was sent and applied.
+
+## Choosing what syncs
+
+- Turn a plugin off in the list to keep it out of sync on this host. Its changes are neither sent nor
+  applied here.
+- Turn off a settings group to keep that plugin's settings different on this host.
+- List single settings fields under **Fields kept on this host**, as `plugin/settings.field`, to keep
+  only those, for example a local path.
+- **Sync with** limits syncing to chosen hosts.
+
+## Data and limits
+
+- Plugin sync reads the daemon's local credential, as the `paseo` CLI does, to install plugins and save
+  other plugins' settings on its own host. It uses client calls Paseo does not publish for plugins yet,
+  so a Paseo update can break it.
+- Installing a plugin runs its code on every linked host. Only link hosts you trust the same way.
+- Settings from a different plugin version wait until both hosts run the same version.
+- A removal is remembered for 90 days. A host that was offline for longer can bring the plugin back.
+- State lives in `plugin-data/plugin-sync/state.json` in Paseo's home folder.

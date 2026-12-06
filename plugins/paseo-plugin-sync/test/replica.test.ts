@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { REMOVED, Scope, type Entry } from "../server/entries";
+import { emptyState, Replica } from "../server/replica";
+import { DEMO, DEMO_SETTINGS, gitPlugin, registryPlugin, settings, snapshot } from "./helpers";
+
+const everything = new Scope({ plugins: [], settings: [] });
+
+function replica(host: string, now = () => 1000): Replica {
+  return new Replica(emptyState(host), now);
+}
+
+test("what a host has when sync starts gets the genesis stamp", () => {
+  const a = replica("a");
+  const changed = a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  assert.equal(changed.length, 1);
+  assert.deepEqual(changed[0]!.stamp, { time: -1000, counter: 0, host: "a" });
+});
+
+test("a joining host adopts the network's version instead of publishing its own", () => {
+  const a = replica("a");
+  a.scan(snapshot({}), everything);
+  a.scan(snapshot({ [DEMO]: gitPlugin("r2") }), everything);
+  const b = replica("b");
+  b.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  b.receive(a.all());
+  assert.deepEqual(b.entry(DEMO)!.value, gitPlugin("r2"));
+  assert.deepEqual(
+    b.pending(snapshot({ [DEMO]: gitPlugin("r1") }), everything).map((entry) => entry.value),
+    [gitPlugin("r2")],
+  );
+});
+
+test("a local change after the first scan is stamped and published", () => {
+  let now = 1000;
+  const a = replica("a", () => now);
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  now = 2000;
+  const changed = a.scan(snapshot({ [DEMO]: gitPlugin("r1", false) }), everything);
+  assert.equal(changed.length, 1);
+  assert.deepEqual(changed[0]!.stamp, { time: 2000, counter: 0, host: "a" });
+  assert.deepEqual(a.scan(snapshot({ [DEMO]: gitPlugin("r1", false) }), everything), []);
+});
+
+test("an applied remote entry is not published again", () => {
+  const b = replica("b");
+  b.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  b.receive([{ key: DEMO, stamp: { time: 5000, counter: 0, host: "a" }, value: gitPlugin("r2") }]);
+  assert.deepEqual(b.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything), []);
+  assert.deepEqual(b.scan(snapshot({ [DEMO]: gitPlugin("r2") }), everything), []);
+  assert.deepEqual(b.pending(snapshot({ [DEMO]: gitPlugin("r2") }), everything), []);
+});
+
+test("an update that lands on another revision is published, so hosts converge on it", () => {
+  const b = replica("b", () => 6000);
+  b.scan(snapshot({ [DEMO]: registryPlugin("1.0.0") }), everything);
+  b.receive([{ key: DEMO, stamp: { time: 5000, counter: 0, host: "a" }, value: registryPlugin("1.1.0") }]);
+  const changed = b.scan(snapshot({ [DEMO]: registryPlugin("1.2.0") }), everything);
+  assert.deepEqual(
+    changed.map((entry) => entry.value),
+    [registryPlugin("1.2.0")],
+  );
+});
+
+test("removing a plugin publishes a removal that other hosts apply", () => {
+  const a = replica("a", () => 3000);
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  const removal = a.scan(snapshot({}), everything);
+  assert.deepEqual(
+    removal.map((entry) => entry.value),
+    [REMOVED],
+  );
+  const b = replica("b");
+  b.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  b.receive(removal);
+  assert.equal(b.pending(snapshot({ [DEMO]: gitPlugin("r1") }), everything).length, 1);
+  assert.deepEqual(b.scan(snapshot({}), everything), []);
+  assert.deepEqual(b.pending(snapshot({}), everything), []);
+});
+
+test("a plugin another host added is installed here, not published as removed", () => {
+  const b = replica("b");
+  b.scan(snapshot({}), everything);
+  b.receive([{ key: DEMO, stamp: { time: 5000, counter: 0, host: "a" }, value: gitPlugin("r1") }]);
+  assert.deepEqual(b.scan(snapshot({}), everything), []);
+  assert.deepEqual(
+    b.pending(snapshot({}), everything).map((entry) => entry.key),
+    [DEMO],
+  );
+});
+
+test("settings wait until their plugin is installed, then come after it", () => {
+  const b = replica("b");
+  b.scan(snapshot({}), everything);
+  b.receive([
+    { key: DEMO_SETTINGS, stamp: { time: 5000, counter: 1, host: "a" }, value: settings({ theme: "dark" }) },
+    { key: DEMO, stamp: { time: 5000, counter: 0, host: "a" }, value: gitPlugin("r1") },
+  ]);
+  assert.deepEqual(
+    b.pending(snapshot({}), everything).map((entry) => entry.key),
+    [DEMO],
+  );
+  assert.deepEqual(
+    b.pending(snapshot({ [DEMO]: gitPlugin("r1") }), everything).map((entry) => entry.key),
+    [DEMO_SETTINGS],
+  );
+});
+
+test("settings that reappear after a reinstall adopt the network's values", () => {
+  let now = 1000;
+  const b = replica("b", () => now);
+  b.scan(snapshot({ [DEMO]: gitPlugin("r1"), [DEMO_SETTINGS]: settings({ theme: "dark" }) }), everything);
+  b.scan(snapshot({}), everything);
+  now = 2000;
+  b.receive([
+    { key: DEMO, stamp: { time: 1500, counter: 0, host: "a" }, value: gitPlugin("r1") },
+    { key: DEMO_SETTINGS, stamp: { time: 1500, counter: 0, host: "a" }, value: settings({ theme: "light" }) },
+  ]);
+  const local = snapshot({ [DEMO]: gitPlugin("r1"), [DEMO_SETTINGS]: settings({ theme: "default" }) });
+  assert.deepEqual(b.scan(local, everything), []);
+  assert.deepEqual(
+    b.pending(local, everything).map((entry) => entry.key),
+    [DEMO_SETTINGS],
+  );
+});
+
+test("an excluded plugin is neither published nor applied", () => {
+  const scope = new Scope({ plugins: ["demo"], settings: [] });
+  const b = replica("b");
+  assert.deepEqual(b.scan(snapshot({ [DEMO]: gitPlugin("r1") }), scope), []);
+  b.receive([{ key: DEMO, stamp: { time: 5000, counter: 0, host: "a" }, value: REMOVED }]);
+  assert.deepEqual(b.pending(snapshot({ [DEMO]: gitPlugin("r1") }), scope), []);
+});
+
+test("an excluded settings group is neither published nor applied", () => {
+  const scope = new Scope({ plugins: [], settings: ["demo/prefs"] });
+  const b = replica("b");
+  const local = snapshot({ [DEMO]: gitPlugin("r1"), [DEMO_SETTINGS]: settings({ theme: "dark" }) });
+  assert.deepEqual(
+    b.scan(local, scope).map((entry) => entry.key),
+    [DEMO],
+  );
+  b.receive([{ key: DEMO_SETTINGS, stamp: { time: 5000, counter: 0, host: "a" }, value: settings({}) }]);
+  assert.deepEqual(b.pending(local, scope), []);
+});
+
+test("an excluded field keeps its local value and never triggers a sync", () => {
+  let now = 1000;
+  const scope = new Scope({ plugins: [], settings: ["demo/prefs.path"] });
+  const a = replica("a", () => now);
+  a.scan(
+    snapshot({ [DEMO]: gitPlugin("r1"), [DEMO_SETTINGS]: settings({ theme: "dark", path: "/a" }) }),
+    scope,
+  );
+  a.receive([
+    {
+      key: DEMO_SETTINGS,
+      stamp: { time: 1500, counter: 0, host: "b" },
+      value: settings({ theme: "dark", path: "/b" }),
+    },
+  ]);
+  now = 2000;
+  const onlyPath = a.scan(
+    snapshot({ [DEMO]: gitPlugin("r1"), [DEMO_SETTINGS]: settings({ theme: "dark", path: "/a2" }) }),
+    scope,
+  );
+  assert.deepEqual(onlyPath, []);
+  const theme = a.scan(
+    snapshot({ [DEMO]: gitPlugin("r1"), [DEMO_SETTINGS]: settings({ theme: "light", path: "/a2" }) }),
+    scope,
+  );
+  assert.deepEqual(
+    theme.map((entry) => entry.value),
+    [settings({ theme: "light", path: "/b" })],
+  );
+  assert.deepEqual(
+    scope.apply(DEMO_SETTINGS, settings({ theme: "blue", path: "/c" }), settings({ path: "/a2" })),
+    {
+      version: 1,
+      values: { theme: "blue", path: "/a2" },
+    },
+  );
+});
+
+test("only newer stamps replace an entry", () => {
+  const a = replica("a");
+  const newer: Entry = { key: DEMO, stamp: { time: 10, counter: 0, host: "b" }, value: gitPlugin("r2") };
+  const older: Entry = { key: DEMO, stamp: { time: 5, counter: 0, host: "c" }, value: gitPlugin("r1") };
+  assert.equal(a.receive([newer]).length, 1);
+  assert.equal(a.receive([older]).length, 0);
+  assert.equal(a.receive([newer]).length, 0);
+  assert.deepEqual(a.entry(DEMO)!.value, gitPlugin("r2"));
+});
+
+test("a digest asks only for what is missing or newer", () => {
+  const a = replica("a");
+  a.receive([
+    { key: DEMO, stamp: { time: 10, counter: 0, host: "b" }, value: gitPlugin("r2") },
+    { key: DEMO_SETTINGS, stamp: { time: 10, counter: 0, host: "b" }, value: settings({}) },
+  ]);
+  const newer = a.newerThan({
+    [DEMO]: { time: 10, counter: 0, host: "b" },
+    [DEMO_SETTINGS]: { time: 9, counter: 0, host: "b" },
+  });
+  assert.deepEqual(
+    newer.map((entry) => entry.key),
+    [DEMO_SETTINGS],
+  );
+});
+
+test("old removals are pruned, recent ones kept", () => {
+  const day = 86_400_000;
+  const a = replica("a", () => 100 * day);
+  a.receive([
+    { key: DEMO, stamp: { time: 5 * day, counter: 0, host: "b" }, value: REMOVED },
+    { key: "plugin/recent", stamp: { time: 50 * day, counter: 0, host: "b" }, value: REMOVED },
+  ]);
+  a.prune(90 * day);
+  assert.equal(a.entry(DEMO), undefined);
+  assert.ok(a.entry("plugin/recent"));
+});
+
+test("publishing this host's setup overrides the network", () => {
+  const b = replica("b", () => 9000);
+  const local = snapshot({ [DEMO]: gitPlugin("r1") });
+  b.scan(local, everything);
+  b.receive([{ key: DEMO, stamp: { time: 5000, counter: 0, host: "a" }, value: gitPlugin("r2") }]);
+  const published = b.publishAll(local, everything);
+  assert.deepEqual(
+    published.map((entry) => entry.value),
+    [gitPlugin("r1")],
+  );
+  assert.deepEqual(b.pending(local, everything), []);
+});
+
+test("state survives a save and load", () => {
+  const a = replica("a");
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  const loaded = new Replica(JSON.parse(JSON.stringify(a.state())));
+  assert.deepEqual(loaded.state(), a.state());
+});

@@ -14,6 +14,7 @@ paseo plugin add git:shrugal/paseo-plugins:plugins/<name>
 | ------------------------------------------------------------ | --------------------------------------------------------------------- |
 | [`plugins/paseo-gitlab`](plugins/paseo-gitlab)               | Mini GitLab in Paseo: explorer UI, CLI and MCP server                 |
 | [`plugins/paseo-prompt-bubble`](plugins/paseo-prompt-bubble) | Draws your prompts with Markdown, pasted images and annotation quotes |
+| [`plugins/paseo-plugin-sync`](plugins/paseo-plugin-sync)     | Keeps plugins and their settings in sync across linked hosts          |
 
 Use `--ref <branch|tag|commit>` to pick a version for the first install.
 
