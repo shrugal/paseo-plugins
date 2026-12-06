@@ -6,20 +6,10 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const MAX_REDIRECTS = 3;
 const ABSOLUTE_URL = /^[a-z][a-z0-9+.-]*:/i;
 
-// The instance-wide /issues and /merge_requests lists no longer accept scope=all; they only list the
-// signed-in user's own items, which is all the router asks them for.
-function listScope(projectId, { authorUsername, assigneeUsername, reviewerUsername }) {
-  if (projectId) return "all";
-  if (authorUsername) return "created_by_me";
-  if (assigneeUsername) return "assigned_to_me";
-  if (reviewerUsername) return "reviews_for_me";
-  return null;
-}
-
 export class GitLabClient {
   constructor(config, { glabFetch = createGlabFetch() } = {}) {
     this.glabFetch = glabFetch;
-    // Without an explicit config the client re-reads it while it has no token, so a router started
+    // Without an explicit config the client re-reads it while it has no token, so an MCP server started
     // before the user connects picks the account up once they do.
     this.autoConfig = config === undefined;
     this.applyConfig(config ?? loadConfig());
@@ -156,43 +146,6 @@ export class GitLabClient {
 
   async markAllTodosDone() {
     return await this.request("todos/clear", { method: "POST" });
-  }
-
-  async getOpenedMergeRequests({
-    projectId = this.defaultProjectId,
-    authorUsername,
-    assigneeUsername,
-    reviewerUsername,
-    perPage = 50,
-  } = {}) {
-    const scope = listScope(projectId, { authorUsername, assigneeUsername, reviewerUsername });
-    const params = { state: "opened", per_page: perPage, ...(scope ? { scope } : {}) };
-    if (authorUsername) params.author_username = authorUsername;
-    if (assigneeUsername) params.assignee_username = assigneeUsername;
-    if (reviewerUsername) params.reviewer_username = reviewerUsername;
-    const path = projectId ? `projects/${encodeURIComponent(projectId)}/merge_requests` : "merge_requests";
-    return await this.request(path, { params });
-  }
-
-  async getOpenedIssues({
-    projectId = this.defaultProjectId,
-    authorUsername,
-    assigneeUsername,
-    perPage = 50,
-  } = {}) {
-    const scope = listScope(projectId, { authorUsername, assigneeUsername });
-    const params = { state: "opened", per_page: perPage, ...(scope ? { scope } : {}) };
-    if (authorUsername) params.author_username = authorUsername;
-    if (assigneeUsername) params.assignee_username = assigneeUsername;
-    const path = projectId ? `projects/${encodeURIComponent(projectId)}/issues` : "issues";
-    return await this.request(path, { params });
-  }
-
-  async getProjectEvents({ projectId = this.defaultProjectId, after = null, perPage = 20, page = 1 } = {}) {
-    const params = { per_page: perPage, page };
-    if (after) params.after = after;
-    const path = projectId ? `projects/${encodeURIComponent(projectId)}/events` : "events";
-    return await this.request(path, { params });
   }
 
   async getPipelines({

@@ -2,7 +2,6 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { connect, defaultAuthDeps, disconnect } from "./server/auth";
 import { createHandlers } from "./server/handlers";
 import { withDemo } from "./server/demo";
-import { startEventRouter } from "./server/event-router";
 import { forgetGlabLogins, listAccounts } from "./server/accounts";
 import { setUseGlab, withAccount } from "./server/state";
 import { hostForDirectory } from "./server/workspace";
@@ -76,6 +75,7 @@ import {
   resolveRpc,
   todoDoneRpc,
 } from "./shared/contract";
+import { featureSettings } from "./shared/features";
 
 export default function contribute(server: PluginServerContext) {
   const deps = withDemo(defaultAuthDeps());
@@ -166,5 +166,5 @@ export default function contribute(server: PluginServerContext) {
     console.error(`[gitlab client] ${message}`);
     return { ok: true as const };
   });
-  return startEventRouter(server);
+  server.registerSettings(featureSettings);
 }

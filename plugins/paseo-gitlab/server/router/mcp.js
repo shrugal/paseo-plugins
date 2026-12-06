@@ -1,67 +1,13 @@
 import readline from "node:readline";
 import { GitLabClient } from "./gitlab-client.js";
-import { SubscriptionRegistry } from "./subscriptions.js";
 
 export class McpServer {
-  constructor({ client = new GitLabClient(), registry = new SubscriptionRegistry() } = {}) {
+  constructor({ client = new GitLabClient() } = {}) {
     this.client = client;
-    this.registry = registry;
   }
 
   getTools() {
     return [
-      {
-        name: "gitlab_subscribe",
-        description:
-          "Subscribe a Paseo agent to receive real-time push events from GitLab. Supports general subscription (all events) or specific targeting (by MR, Issue, branch/ref, event type, or author).",
-        inputSchema: {
-          type: "object",
-          properties: {
-            agent_id: { type: "string", description: "Paseo agent ID to route events to" },
-            mr_iid: { type: "number", description: "Specific Merge Request IID (e.g. 101)" },
-            issue_iid: { type: "number", description: "Specific Issue IID (e.g. 42)" },
-            ref: { type: "string", description: "Branch or ref filter (e.g. main or feature branch)" },
-            author: { type: "string", description: "Author username to filter events by (e.g. dev.user)" },
-            event_type: {
-              type: "string",
-              description: "Event category filter: all, mr, issue, pipeline, todo, comment (default: all)",
-            },
-            project_id: { type: "number", description: "Project ID (or configured default)" },
-          },
-          required: ["agent_id"],
-        },
-      },
-      {
-        name: "gitlab_unsubscribe",
-        description: "Remove an active GitLab event subscription.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            id: { type: "string", description: "Subscription ID" },
-            agent_id: { type: "string", description: "Agent ID" },
-            mr_iid: { type: "number", description: "Merge Request IID" },
-            issue_iid: { type: "number", description: "Issue IID" },
-            ref: { type: "string", description: "Branch ref" },
-            author: { type: "string", description: "Author username" },
-          },
-        },
-      },
-      {
-        name: "gitlab_list_subscriptions",
-        description: "List all active GitLab event subscriptions and current coordinator agent.",
-        inputSchema: { type: "object", properties: {} },
-      },
-      {
-        name: "gitlab_set_coordinator",
-        description: "Set the default Coordinator Paseo Agent that receives unmatched GitLab events.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            agent_id: { type: "string", description: "Paseo Agent ID for the coordinator" },
-          },
-          required: ["agent_id"],
-        },
-      },
       {
         name: "gitlab_get_user",
         description: "Get authenticated GitLab user details.",
@@ -216,43 +162,6 @@ export class McpServer {
 
   async handleToolCall(name, args) {
     switch (name) {
-      case "gitlab_subscribe": {
-        const sub = this.registry.add({
-          agentId: args.agent_id,
-          projectId: args.project_id || this.client.defaultProjectId,
-          mrIid: args.mr_iid,
-          issueIid: args.issue_iid,
-          eventType: args.event_type,
-          author: args.author,
-          ref: args.ref,
-        });
-        return { status: "subscribed", subscription: sub };
-      }
-
-      case "gitlab_unsubscribe": {
-        const count = this.registry.remove({
-          id: args.id,
-          agentId: args.agent_id,
-          mrIid: args.mr_iid,
-          issueIid: args.issue_iid,
-          ref: args.ref,
-          author: args.author,
-        });
-        return { status: "unsubscribed", count };
-      }
-
-      case "gitlab_list_subscriptions": {
-        return {
-          coordinator: this.registry.getCoordinator(),
-          subscriptions: this.registry.list(),
-        };
-      }
-
-      case "gitlab_set_coordinator": {
-        this.registry.setCoordinator(args.agent_id);
-        return { status: "coordinator_updated", coordinator: args.agent_id };
-      }
-
       case "gitlab_get_user": {
         return await this.client.getCurrentUser();
       }
@@ -363,7 +272,7 @@ export class McpServer {
             id: req.id,
             result: {
               protocolVersion: "2024-11-05",
-              serverInfo: { name: "gitlab-agent-router", version: "1.0.0" },
+              serverInfo: { name: "paseo-gitlab", version: "1.0.0" },
               capabilities: { tools: {} },
             },
           });

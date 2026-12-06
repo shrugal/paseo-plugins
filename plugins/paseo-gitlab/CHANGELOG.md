@@ -9,18 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- The `reply_action` field of events and snapshot items. Replies go through the platform's own tool, with the ids from the event meta.
+- The event router, subscriptions, the coordinator, `gitlab snapshot`, `gitlab daemon`, the `routing-gitlab-events` skill and the event settings. They were built on `paseo-fleet-kit` and the channels protocol, which this repository no longer carries. The MCP server drops `gitlab_subscribe`, `gitlab_unsubscribe`, `gitlab_list_subscriptions` and `gitlab_set_coordinator`.
 
 ### Changed
 
-- Events are delivered as `<channel source="gitlab" kind=… urn=…>` tags, one per event, with no batch header. Other people's events (`scope="others"`) are marked in `meta` instead of a header.
-- `gitlab snapshot` prints a `paseo-channel/v1` document.
-- `src/` builds on `paseo-fleet-kit` for subscriptions, dispatching and daemon state files; behaviour and stored files are unchanged.
-- Moved into the [paseo-plugins](https://github.com/kern0x1b/paseo-plugins) monorepo. Install with `paseo plugin add git:kern0x1b/paseo-plugins:plugins/paseo-gitlab`.
-
-### Added
-
-- `gitlab snapshot`: pending to-dos, open merge requests you author, review or are assigned to (with pipeline, merge status and approvals), and assigned issues as one `paseo-channel/v1` document for `channels sweep`.
+- Moved to [shrugal/paseo-plugins](https://github.com/shrugal/paseo-plugins), which continues [kern0x1b/paseo-plugins](https://github.com/kern0x1b/paseo-plugins). Install with `paseo plugin add git:shrugal/paseo-plugins:plugins/paseo-gitlab`.
 
 ## 1.1.0 - 2026-10-02
 
@@ -78,4 +71,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never returned to the client; https-only hosts; server-side image proxy limited to the connected
   host with magic-byte sniffing and no inline SVG; GitLab HTML sanitised against an allowlist
 
-[Unreleased]: https://github.com/kern0x1b/paseo-plugins/commits/main/plugins/paseo-gitlab
+[Unreleased]: https://github.com/shrugal/paseo-plugins/commits/main/plugins/paseo-gitlab

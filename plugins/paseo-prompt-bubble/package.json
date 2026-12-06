@@ -7,12 +7,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kern0x1b/paseo-plugins.git",
+    "url": "git+https://github.com/shrugal/paseo-plugins.git",
     "directory": "plugins/paseo-prompt-bubble"
   },
-  "homepage": "https://github.com/kern0x1b/paseo-plugins/tree/main/plugins/paseo-prompt-bubble#readme",
+  "homepage": "https://github.com/shrugal/paseo-plugins/tree/main/plugins/paseo-prompt-bubble#readme",
   "bugs": {
-    "url": "https://github.com/kern0x1b/paseo-plugins/issues"
+    "url": "https://github.com/shrugal/paseo-plugins/issues"
   },
   "engines": {
     "node": ">=22.0.0"

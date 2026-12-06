@@ -35,7 +35,7 @@ systems) or through the `glab` CLI's existing login, so it never needs a browser
 - [Several GitLab accounts](#several-gitlab-accounts)
 - [Security](#security)
 - [How it is built](#how-it-is-built)
-- [CLI, Event Router & MCP Server](#cli-event-router--mcp-server)
+- [CLI & MCP Server](#cli--mcp-server)
 - [Development](#development)
 
 ---
@@ -45,10 +45,10 @@ systems) or through the `glab` CLI's existing login, so it never needs a browser
 The plugin is a directory, not a published package. Point Paseo at a checkout:
 
 ```bash
-paseo plugin add git:kern0x1b/paseo-plugins:plugins/paseo-gitlab
+paseo plugin add git:shrugal/paseo-plugins:plugins/paseo-gitlab
 ```
 
-To work on it, clone [paseo-plugins](https://github.com/kern0x1b/paseo-plugins), run `npm install` at the
+To work on it, clone [paseo-plugins](https://github.com/shrugal/paseo-plugins), run `npm install` at the
 repository root, and `paseo plugin add ./plugins/paseo-gitlab`. `paseo plugin reload gitlab` picks up
 local changes without restarting Paseo.
 
@@ -269,7 +269,7 @@ separately, so two workspaces on two GitLabs never mix.
   written through stdin, never through argv. Elsewhere there is no keychain
   integration yet: it is a plain-text file with mode `0600` in
   `$XDG_STATE_HOME/paseo-gitlab/` (default `~/.local/state/paseo-gitlab/`).
-- Only **https** hosts are accepted, in the UI, the CLI and the event router — the
+- Only **https** hosts are accepted, in the UI, the CLI and the MCP server — the
   token travels in every request.
 - The token is only ever sent to the connected host. The CLI's `api` command and the
   MCP tool `gitlab_api_call` reject URLs on other hosts, and redirects are followed
@@ -305,35 +305,17 @@ GraphQL mutations and **REST** (diffs, drafts, suggestions, pipelines, repositor
 tree, branches, uploads). Every RPC output is validated against its Zod schema, so
 a malformed response fails loudly instead of reaching the UI.
 
-## CLI, Event Router & MCP Server
+## CLI & MCP Server
 
-The explorer UI and the event router are independent. Turn either off under **Settings → Plugins → GitLab → Features**; the other keeps working.
+The explorer UI can be turned off under **Settings → Plugins → GitLab → Features**.
 
-Besides the UI, the plugin runs the event router inside Paseo, and the package ships a standalone CLI (`gitlab`) and a stdio Model Context Protocol (MCP) server for AI fleets:
+Besides the UI, the package ships a standalone CLI (`gitlab`) and a stdio Model Context Protocol (MCP) server for AI agents:
 
 ```
-bin/gitlab.js        unified CLI entry point (gitlab mr, issue, todo, snapshot, mcp)
-server/router/mcp.js           MCP server exposing GitLab tools and subscriptions to agents
-server/event-router.ts starts the event router in the plugin's server part
-server/router/daemon.js event router: polls GitLab and sends one message per poll to Paseo agents
-server/router/subscriptions.js subscription registry with specificity routing for AI fleets
-server/router/dispatcher.js    delivers events to Paseo agents via CLI or native messaging
-server/router/gitlab-client.js lightweight REST/GraphQL client reading token from OS keychain
+bin/gitlab.js                  unified CLI entry point (gitlab mr, issue, todos, pipelines, api, mcp)
+server/router/mcp.js           MCP server exposing GitLab tools to agents
+server/router/gitlab-client.js lightweight REST client reading token from OS keychain
 ```
-
-### What the event router watches
-
-On each poll the router reads your pending to-dos, your pipelines that just finished, and the
-activity feed: comments and changes on your open merge requests and issues, mentions of you, and
-anything an agent subscribed to. With `GITLAB_PROJECT_ID` (or `defaultProjectId`) set, the feed
-covers that project only. Without it, the feed covers the projects of your open merge requests and
-issues plus any project a subscription names, up to 20. A project that joins the list later starts
-from that moment, without its older activity.
-
-Events go to the agent whose subscription matches best, otherwise to the coordinator. While there
-are no subscriptions and no coordinator, the router makes no GitLab calls at all. Once an agent
-subscribes or a coordinator is set, it starts again from that moment, so nothing that happened in
-between is sent as a backlog.
 
 ### Commands
 
@@ -342,12 +324,6 @@ between is sent as a backlog.
 gitlab whoami
 gitlab todos
 gitlab mr 101
-gitlab snapshot                       # Everything waiting on you as paseo-channel/v1 JSON (for `channels sweep`)
-
-# Receiver session binding
-gitlab set-coordinator <agent-id>     # Bind the receiver session agent ID
-gitlab unset-coordinator              # Clear the receiver session binding
-gitlab subscriptions                  # View active MR/issue subscriptions and the receiver session
 
 # Run MCP server
 gitlab mcp
@@ -355,7 +331,7 @@ gitlab mcp
 
 ### Configuration & Environment Variables
 
-The CLI and the event router take each setting from an environment variable first, then from
+The CLI and the MCP server take each setting from an environment variable first, then from
 `~/.config/gitlab-router/config.json`, then from the account connected in **Settings → GitLab**:
 
 | Variable            | Description                         | Default                                                        |
@@ -363,8 +339,7 @@ The CLI and the event router take each setting from an environment variable firs
 | `GITLAB_HOST`       | GitLab instance origin (https only) | The connected account, else `https://gitlab.com`               |
 | `GITLAB_TOKEN`      | Personal Access Token (`api` scope) | The token saved in Settings → GitLab for that host             |
 | `GITLAB_AUTH`       | `token` or `glab`                   | `glab` for a host without a saved token, if glab logins are on |
-| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional; without it the router watches your MRs' projects     |
-| `PASEO_BIN`         | Path to Paseo CLI binary            | `paseo`                                                        |
+| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional                                                       |
 
 You can also view or set configuration directly via CLI:
 
@@ -376,7 +351,7 @@ You can also view or set configuration directly via CLI:
 With `GITLAB_AUTH=glab` (or `config auth=glab`) every request goes through `glab api` and no
 token is read. Without it, a token from `GITLAB_TOKEN` or the config file wins, then a token saved
 in Settings, then glab if **Use glab CLI logins** is on. With that option on and no account saved,
-the CLI and the router use glab's default host (`glab config get host`).
+the CLI and the MCP server use glab's default host (`glab config get host`).
 
 `gitlab config` prints the token as `<redacted>`. You can store a token with
 `config token=...`; the file is written with mode `0600`, but prefer connecting in
@@ -384,12 +359,12 @@ Settings → GitLab or `GITLAB_TOKEN`.
 
 The MCP tool `gitlab_api_call` can call any endpoint the token allows, including
 `DELETE`. Only give the MCP server to agents you would trust with the token's `api`
-scope. Event content routed to agents is written by other GitLab users and should be
+scope. Issue, merge request and note content is written by other GitLab users and should be
 treated as untrusted input.
 
 ### MCP Server Setup
 
-To expose GitLab tools and event routing to Claude Desktop, Paseo, Antigravity, or other MCP clients, add this to your MCP configuration:
+To expose GitLab tools to Claude Desktop, Paseo, Antigravity, or other MCP clients, add this to your MCP configuration:
 
 ```json
 {
@@ -419,12 +394,10 @@ paseo plugin reload gitlab
   is faked at the `fetch` boundary, which is also how demo mode works.
 
 See [AGENTS.md](AGENTS.md) for the conventions an agent (or a new contributor)
-should follow when changing this repo, and [CONTRIBUTING.md](../../CONTRIBUTING.md) for
-how to set up, test and open a pull request.
+should follow when changing this repo.
 
 - **Changes**: [CHANGELOG.md](CHANGELOG.md)
-- **Reporting a vulnerability**: [SECURITY.md](../../SECURITY.md); design notes in [docs/security-model.md](docs/security-model.md)
-- **Community expectations**: [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md)
+- **Security design notes**: [docs/security-model.md](docs/security-model.md)
 
 ## License
 

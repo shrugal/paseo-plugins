@@ -171,9 +171,6 @@ export function loadConfig() {
     defaultProjectId: process.env.GITLAB_PROJECT_ID
       ? Number(process.env.GITLAB_PROJECT_ID)
       : fileConfig.defaultProjectId || null,
-    coordinatorAgentId: fileConfig.coordinatorAgentId || null,
-    paseoBin: process.env.PASEO_BIN || fileConfig.paseoBin || "paseo",
-    pollIntervalSeconds: fileConfig.pollIntervalSeconds || 120,
   };
 }
 

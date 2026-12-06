@@ -1,7 +1,6 @@
 # Security model
 
-How `paseo-gitlab` handles credentials and untrusted data. To report a vulnerability, follow the
-repository's [SECURITY.md](../../../SECURITY.md).
+How `paseo-gitlab` handles credentials and untrusted data.
 
 ## Scope
 
@@ -34,15 +33,15 @@ The token is verified against GitLab, then stored on the daemon machine and neve
 the plugin's client side. On macOS it goes into the Keychain via `security`, one item per host,
 written through stdin rather than argv. On other systems it is a plain-text file with mode `0600`
 in `$XDG_STATE_HOME/paseo-gitlab/` (default `~/.local/state/paseo-gitlab/`), which the CLI and the
-event router read too. Only **https** hosts are accepted, in the UI, the CLI and the event router,
+MCP server read too. Only **https** hosts are accepted, in the UI, the CLI and the MCP server,
 because the token travels in every request.
 
-The REST client used by the CLI, the event router and the MCP server sends the token only to the
+The REST client used by the CLI and the MCP server sends the token only to the
 configured host: absolute URLs on other origins are rejected, and redirects are followed by hand,
 one same-origin hop at a time, because `fetch` keeps custom headers such as `PRIVATE-TOKEN` on
 cross-origin redirects. The MCP tool `gitlab_api_call` still allows any method the token permits;
-agents that receive routed events see text written by other GitLab users and must be treated as
-exposed to prompt injection.
+agents that read issues, merge requests and notes see text written by other GitLab users and must
+be treated as exposed to prompt injection.
 
 With **Use glab CLI logins** on, every host without a saved token uses the `glab` CLI instead. The
 plugin stores no credentials for those hosts, lists them from `glab auth status`, and sends each API request as `glab api --hostname <host> -- <path>`, with the body on stdin. Only

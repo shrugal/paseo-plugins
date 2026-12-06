@@ -5,12 +5,10 @@ Guidance for automated agents and contributors. It applies to every package; a p
 
 ## Layout
 
-| Path       | Holds                                                                                     |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `plugins/` | Paseo plugins. Each has a `paseo-plugin.json` and installs with `paseo plugin add`.       |
-| `tools/`   | Standalone Node tools and skills that are not Paseo plugins.                              |
-| `libs/`    | Shared libraries used by several packages, such as `paseo-fleet-kit`.                     |
-| Root files | Shared configuration: `tsconfig.base.json`, `.prettierrc.json`, `.githooks/`, `.github/`. |
+| Path       | Holds                                                                               |
+| ---------- | ----------------------------------------------------------------------------------- |
+| `plugins/` | Paseo plugins. Each has a `paseo-plugin.json` and installs with `paseo plugin add`. |
+| Root files | Shared configuration: `tsconfig.base.json`, `.prettierrc.json`, `.githooks/`.       |
 
 Packages are npm workspaces with one lockfile. Shared dev dependencies (TypeScript, Prettier, the
 Paseo SDK, React types) are declared once in the root `package.json`; a package declares only what
@@ -34,7 +32,7 @@ Paseo and confirm it there.
 ## Conventions
 
 - Every plugin `tsconfig.json` extends `tsconfig.base.json`. Do not copy compiler options into a plugin.
-- Prettier is configured once at the root: `printWidth` 110, single quotes under `tools/`.
+- Prettier is configured once at the root: `printWidth` 110.
 
 - Conventional Commits with a lowercase subject, enforced by `.githooks/commit-msg`.
 - Package names are `paseo-<name>`. Package metadata (`license`, `repository.directory`, `engines`) is
@@ -44,9 +42,9 @@ Paseo and confirm it there.
 
 ## Adding a package
 
-1. Create `plugins/paseo-<name>`, `tools/paseo-<name>` or `libs/paseo-<name>` with a `package.json` copied from a sibling.
+1. Create `plugins/paseo-<name>` with a `package.json` copied from a sibling.
 2. For a plugin, add `paseo-plugin.json`, `OVERVIEW.md`, and a `tsconfig.json` that extends the base.
-3. Add the package to the table in the root `README.md` and to the bug report template.
+3. Add the package to the table in the root `README.md`.
 4. Run `npm install` and `npm run check`.
 
 ## No personal data

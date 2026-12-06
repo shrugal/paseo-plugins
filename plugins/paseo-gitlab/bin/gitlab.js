@@ -1,13 +1,8 @@
 #!/usr/bin/env node
 
 import { GitLabClient } from "../server/router/gitlab-client.js";
-import { SubscriptionRegistry } from "../server/router/subscriptions.js";
 import { McpServer } from "../server/router/mcp.js";
-import { GitLabSnapshot } from "../server/router/snapshot.js";
 import { loadConfig, saveConfig, getConfigPath, redactConfig } from "../server/router/config.js";
-import path from "node:path";
-import os from "node:os";
-import fs from "node:fs";
 
 const args = process.argv.slice(2);
 const command = args[0] || "help";
@@ -42,7 +37,7 @@ function splitAssignment(item) {
 
 function printHelp() {
   console.log(`
-gitlab-agent-router (gitlab / paseo-gitlab) - Unified GitLab CLI, Real-Time Router & MCP Server for AI Fleets
+gitlab (paseo-gitlab) - GitLab CLI and MCP server
 
 USAGE:
   gitlab <command> [arguments...] [options...]
@@ -65,19 +60,6 @@ COMMANDS:
                                    Options: --project <id>
   pipelines                        View recent CI/CD pipelines
                                    Options: --project <id> --scope <branches|finished> --limit <n>
-  snapshot                         Print everything currently waiting on you as paseo-channel/v1 JSON
-                                   (pending to-dos, open MRs you author/review/are assigned, assigned issues)
-
-  subscribe                        Subscribe a Paseo agent to receive real-time push events
-                                   Options: --agent <id> [--mr <iid>] [--issue <iid>] [--type <type>] [--project <id>]
-  unsubscribe                      Remove an active subscription
-                                   Options: --id <sub_id> | --agent <id> | --mr <iid> | --issue <iid>
-  subscriptions (subs)             List all active subscriptions & current coordinator
-  set-coordinator <agent-id>       Set the default Coordinator Paseo Agent (pass 'none' or --clear to unset)
-  unset-coordinator                Clear the default Coordinator Paseo Agent
-
-  daemon status|stop               Inspect or stop a legacy background router (the router now runs in the gitlab plugin)
-                                   Options: --interval <seconds> (default: 60s) --dry-run (log dispatches instead of sending)
   mcp                              Run the stdio MCP server for Paseo / Claude / Antigravity / OpenCode
   api <endpoint> [key=value...]    Call any GitLab REST API v4 endpoint directly
   config [key=value...]            View or update configuration
@@ -87,8 +69,6 @@ EXAMPLES:
   gitlab whoami
   gitlab todos
   gitlab mr 101
-  gitlab subscribe --agent agent-worker-1 --mr 101
-  gitlab set-coordinator agent-coord-1
   gitlab config auth=glab          Use glab's login instead of a token
 `);
 }
@@ -96,7 +76,6 @@ EXAMPLES:
 async function main() {
   const { flags, positional } = parseFlags(args.slice(1));
   const client = new GitLabClient();
-  const registry = new SubscriptionRegistry();
 
   try {
     switch (command) {
@@ -302,131 +281,8 @@ async function main() {
         break;
       }
 
-      case "snapshot": {
-        const snapshot = await new GitLabSnapshot({ client }).collect();
-        console.log(JSON.stringify(snapshot, null, 2));
-        break;
-      }
-
-      case "subscribe": {
-        const agentId = flags.agent || flags.agent_id || positional[0];
-        if (!agentId) {
-          console.error("Error: --agent <id> is required.");
-          process.exit(1);
-        }
-
-        const sub = registry.add({
-          agentId,
-          projectId: flags.project || client.defaultProjectId,
-          mrIid: flags.mr || flags.mr_iid,
-          issueIid: flags.issue || flags.issue_iid,
-          eventType: flags.type || flags.event_type,
-          author: flags.author || flags.user || flags.from,
-          ref: flags.ref || flags.branch,
-        });
-
-        console.log(`Subscribed agent ${sub.agentId} (ID: ${sub.id})`);
-        if (sub.mrIid) console.log(`  MR: !${sub.mrIid}`);
-        if (sub.issueIid) console.log(`  Issue: #${sub.issueIid}`);
-        if (sub.ref) console.log(`  Ref/Branch: ${sub.ref}`);
-        if (sub.author) console.log(`  Author: @${sub.author}`);
-        if (sub.eventType) console.log(`  Event Type: ${sub.eventType}`);
-        break;
-      }
-
-      case "unsubscribe": {
-        const count = registry.remove({
-          id: flags.id,
-          agentId: flags.agent || flags.agent_id,
-          mrIid: flags.mr || flags.mr_iid,
-          issueIid: flags.issue || flags.issue_iid,
-          ref: flags.ref || flags.branch,
-          author: flags.author || flags.user || flags.from,
-        });
-        console.log(`Removed ${count} subscription(s).`);
-        break;
-      }
-
-      case "subscriptions":
-      case "subs": {
-        const coordinator = registry.getCoordinator();
-        const subs = registry.list();
-
-        console.log(`Coordinator Agent: ${coordinator || "(none configured)"}`);
-        console.log(`Active Subscriptions (${subs.length}):`);
-        for (const s of subs) {
-          console.log(
-            `- [${s.id}] Agent: ${s.agentId} | Project: ${s.projectId} | MR: ${s.mrIid || "*"} | Issue: ${s.issueIid || "*"} | Ref: ${s.ref || "*"} | Author: ${s.author || "*"} | Type: ${s.eventType || "*"}`,
-          );
-        }
-        break;
-      }
-
-      case "unset-coordinator":
-      case "clear-coordinator": {
-        registry.setCoordinator(null);
-        console.log("GitLab coordinator agent cleared.");
-        break;
-      }
-
-      case "set-coordinator": {
-        const agentId = positional[0] || flags.agent;
-        if (!agentId || agentId === "none" || agentId === "clear" || flags.clear) {
-          registry.setCoordinator(null);
-          console.log("GitLab coordinator agent cleared.");
-          break;
-        }
-        registry.setCoordinator(agentId);
-        console.log(`GitLab coordinator agent set to: ${agentId}`);
-        break;
-      }
-
-      case "daemon": {
-        const subCmd = positional[0] || "start";
-        const stateFile = path.join(os.homedir(), ".config", "gitlab-router", "daemon-state.json");
-
-        if (subCmd === "status") {
-          if (fs.existsSync(stateFile)) {
-            const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-            if (state.pid) {
-              try {
-                process.kill(state.pid, 0);
-                console.log(JSON.stringify(state, null, 2));
-                break;
-              } catch (err) {
-                if (err.code !== "ESRCH") throw err;
-                fs.unlinkSync(stateFile);
-              }
-            }
-          }
-          console.log(
-            JSON.stringify({ running: false, activeSubscriptions: registry.list().length }, null, 2),
-          );
-          break;
-        }
-
-        if (subCmd === "stop") {
-          if (fs.existsSync(stateFile)) {
-            const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-            if (state.pid) {
-              process.kill(state.pid, "SIGTERM");
-              fs.unlinkSync(stateFile);
-              console.log(`Stopped GitLab daemon PID ${state.pid}`);
-              break;
-            }
-          }
-          console.log("No active daemon was running.");
-          break;
-        }
-
-        console.error(
-          "The event router runs inside Paseo as the gitlab plugin. Check it with 'paseo plugin ls' and 'paseo plugin logs gitlab'.",
-        );
-        process.exit(1);
-      }
-
       case "mcp": {
-        const server = new McpServer({ client, registry });
+        const server = new McpServer({ client });
         server.startStdio();
         break;
       }
