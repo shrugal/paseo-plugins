@@ -1,7 +1,7 @@
 {
   "name": "paseo-prompt-bubble",
   "version": "0.1.0",
-  "description": "Draws your prompts in Paseo with Markdown, pasted images and annotation cards.",
+  "description": "Draws your prompts in Paseo with Markdown, pasted images and annotation quotes.",
   "private": true,
   "type": "module",
   "license": "MIT",

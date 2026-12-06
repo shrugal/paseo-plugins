@@ -129,3 +129,43 @@ export function decodeQuote(value: string): string {
 export function isLongQuote(quote: string): boolean {
   return quote.length > 280 || quote.split("\n").length > 4;
 }
+
+export type MarkdownPart =
+  { type: "markdown"; text: string } | { type: "code"; code: string; language?: string };
+
+const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
+
+/**
+ * Splits Markdown into prose and fenced code blocks, so the bubble can draw code on its own
+ * background. A fence follows CommonMark: up to three spaces of indent, three or more backticks or
+ * tildes, closed by a fence of the same character at least as long. An unclosed fence runs to the end.
+ */
+export function splitCodeBlocks(text: string): MarkdownPart[] {
+  const parts: MarkdownPart[] = [];
+  const prose: string[] = [];
+  const flushProse = () => {
+    const trimmed = prose.join("\n").trim();
+    if (trimmed) parts.push({ type: "markdown", text: trimmed });
+    prose.length = 0;
+  };
+  const lines = text.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const open = FENCE_OPEN.exec(lines[index]);
+    if (!open) {
+      prose.push(lines[index]);
+      continue;
+    }
+    const [, indent, fence, language] = open;
+    const close = new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`);
+    const body: string[] = [];
+    while (++index < lines.length && !close.test(lines[index])) {
+      body.push(lines[index].replace(new RegExp(`^ {0,${indent.length}}`), ""));
+    }
+    flushProse();
+    parts.push(
+      language ? { type: "code", code: body.join("\n"), language } : { type: "code", code: body.join("\n") },
+    );
+  }
+  flushProse();
+  return parts;
+}

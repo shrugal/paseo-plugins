@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeQuote, isLongQuote, parseFields, parsePrompt } from "../client/blocks";
+import { decodeQuote, isLongQuote, parseFields, parsePrompt, splitCodeBlocks } from "../client/blocks";
 
 test("plain Markdown stays one segment", () => {
   assert.deepEqual(parsePrompt("**Bold** and a [link](https://example.com)\n\n- one\n- two"), [
@@ -12,7 +12,7 @@ test("an empty prompt has no segments", () => {
   assert.deepEqual(parsePrompt("  \n "), []);
 });
 
-test("chat-selection blocks become cards between Markdown", () => {
+test("chat-selection blocks become annotations between Markdown", () => {
   const text = [
     "Please look at these:",
     "",
@@ -97,4 +97,31 @@ test("isLongQuote folds long or many-line quotes", () => {
   assert.equal(isLongQuote("short"), false);
   assert.equal(isLongQuote("x".repeat(281)), true);
   assert.equal(isLongQuote("1\n2\n3\n4\n5"), true);
+});
+
+test("fenced code blocks split from the Markdown around them", () => {
+  const text = ["Intro", "", "```ts", "const a = 1;", "", "  indented();", "```", "", "After"].join("\n");
+  assert.deepEqual(splitCodeBlocks(text), [
+    { type: "markdown", text: "Intro" },
+    { type: "code", code: "const a = 1;\n\n  indented();", language: "ts" },
+    { type: "markdown", text: "After" },
+  ]);
+});
+
+test("a fence closes only with the same character and at least its length", () => {
+  const text = ["````", "```", "~~~", "````", "~~~", "tilde", "~~~~"].join("\n");
+  assert.deepEqual(splitCodeBlocks(text), [
+    { type: "code", code: "```\n~~~" },
+    { type: "code", code: "tilde" },
+  ]);
+});
+
+test("an indented fence loses that indent and an unclosed one runs to the end", () => {
+  assert.deepEqual(splitCodeBlocks("  ```\n  two\n    four\n"), [{ type: "code", code: "two\n  four\n" }]);
+});
+
+test("inline backticks and Markdown without fences stay one part", () => {
+  assert.deepEqual(splitCodeBlocks("Use `npm test` or ```x``` inline"), [
+    { type: "markdown", text: "Use `npm test` or ```x``` inline" },
+  ]);
 });

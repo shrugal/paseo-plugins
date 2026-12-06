@@ -3,7 +3,7 @@ import { copyText, Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { PromptBubbleData } from "../shared/contract";
-import { type AnnotationSegment, isLongQuote, parsePrompt } from "./blocks";
+import { type AnnotationSegment, isLongQuote, parsePrompt, splitCodeBlocks } from "./blocks";
 import { PromptImages } from "./images";
 
 type Props = PluginTimelineItemProps<PromptBubbleData>;
@@ -11,7 +11,7 @@ export type Theme = Props["theme"];
 
 const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
 
-/** A prompt, right-aligned like Paseo's own bubble, with Markdown, images and annotation cards. */
+/** A prompt, right-aligned like Paseo's own bubble, with Markdown, images and annotation quotes. */
 export function PromptBubble({ item, theme, layout, timestamp }: Props) {
   const { text, images } = item.data;
   const segments = useMemo(() => parsePrompt(text), [text]);
@@ -42,9 +42,9 @@ export function PromptBubble({ item, theme, layout, timestamp }: Props) {
           {images.length > 0 ? <PromptImages images={images} theme={theme} /> : null}
           {segments.map((segment, index) =>
             segment.type === "markdown" ? (
-              <Markdown key={index}>{segment.text}</Markdown>
+              <RichText key={index} text={segment.text} theme={theme} />
             ) : (
-              <AnnotationCard key={index} segment={segment} theme={theme} />
+              <AnnotationQuote key={index} segment={segment} theme={theme} compact={layout.compact} />
             ),
           )}
         </View>
@@ -61,63 +61,103 @@ export function PromptBubble({ item, theme, layout, timestamp }: Props) {
   );
 }
 
-function AnnotationCard({ segment, theme }: { segment: AnnotationSegment; theme: Theme }) {
-  const [expanded, setExpanded] = useState(false);
-  const long = isLongQuote(segment.quote);
-  const muted = theme.colors.foregroundMuted;
+/** Markdown with its fenced code blocks drawn here: Paseo paints them in the bubble's own color. */
+function RichText({ text, theme }: { text: string; theme: Theme }) {
+  const parts = useMemo(() => splitCodeBlocks(text), [text]);
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.type === "markdown" ? (
+          <Markdown key={index}>{part.text}</Markdown>
+        ) : (
+          <CodeBlock key={index} code={part.code} theme={theme} />
+        ),
+      )}
+    </>
+  );
+}
 
+function CodeBlock({ code, theme, numberOfLines }: { code: string; theme: Theme; numberOfLines?: number }) {
   return (
     <View
       style={{
-        borderLeftWidth: 3,
-        borderLeftColor: theme.colors.accent,
-        backgroundColor: theme.colors.surface1,
+        backgroundColor: theme.colors.surface0,
+        borderColor: theme.colors.border,
+        borderWidth: 1,
         borderRadius: 8,
-        paddingVertical: 8,
-        paddingHorizontal: 10,
-        gap: 6,
+        padding: 12,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon
-          name={segment.kind === "browser-element" ? "MousePointerClick" : "TextQuote"}
-          size={13}
-          color={muted}
-        />
-        <Text style={{ color: muted, fontSize: 12, fontWeight: "600" }}>{segment.label}</Text>
-      </View>
-      {segment.quote ? (
-        <Text
-          selectable
-          numberOfLines={long && !expanded ? 4 : undefined}
-          style={{
-            color: muted,
-            fontSize: 13,
-            lineHeight: 18,
-            fontStyle: segment.code ? "normal" : "italic",
-            fontFamily: segment.code ? MONOSPACE : undefined,
-          }}
-        >
-          {segment.quote}
-        </Text>
-      ) : null}
-      {long ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={expanded ? "Show less of the quote" : "Show all of the quote"}
-          onPress={() => setExpanded((value) => !value)}
-        >
-          <Text style={{ color: theme.colors.accent, fontSize: 12 }}>
-            {expanded ? "Show less" : "Show all"}
+      <Text
+        selectable
+        numberOfLines={numberOfLines}
+        style={{ color: theme.colors.foreground, fontFamily: MONOSPACE, fontSize: 12, lineHeight: 18 }}
+      >
+        {code}
+      </Text>
+    </View>
+  );
+}
+
+function AnnotationQuote({
+  segment,
+  theme,
+  compact,
+}: {
+  segment: AnnotationSegment;
+  theme: Theme;
+  compact: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const long = isLongQuote(segment.quote);
+  const folded = long && !expanded ? 4 : undefined;
+  const muted = theme.colors.foregroundMuted;
+  const fontSize = compact ? 14 : 15;
+
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={{ borderLeftWidth: 3, borderLeftColor: `${muted}66`, paddingLeft: 12, gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Icon
+            name={segment.kind === "browser-element" ? "MousePointerClick" : "TextQuote"}
+            size={13}
+            color={muted}
+          />
+          <Text style={{ color: muted, fontSize: 12, fontWeight: "600" }}>{segment.label}</Text>
+        </View>
+        {segment.quote && segment.code ? (
+          <CodeBlock code={segment.quote} theme={theme} numberOfLines={folded} />
+        ) : segment.quote ? (
+          <Text
+            selectable
+            numberOfLines={folded}
+            style={{
+              color: `${theme.colors.foreground}cc`,
+              fontSize,
+              lineHeight: Math.round(fontSize * 1.4),
+            }}
+          >
+            {segment.quote}
           </Text>
-        </Pressable>
-      ) : null}
-      {segment.detail ? (
-        <Text selectable numberOfLines={1} style={{ color: muted, fontSize: 11, fontFamily: MONOSPACE }}>
-          {segment.detail}
-        </Text>
-      ) : null}
-      {segment.feedback ? <Markdown>{segment.feedback}</Markdown> : null}
+        ) : null}
+        {long ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? "Show less of the quote" : "Show all of the quote"}
+            onPress={() => setExpanded((value) => !value)}
+          >
+            <Text style={{ color: theme.colors.accent, fontSize: 12 }}>
+              {expanded ? "Show less" : "Show all"}
+            </Text>
+          </Pressable>
+        ) : null}
+        {segment.detail ? (
+          <Text selectable numberOfLines={1} style={{ color: muted, fontSize: 11, fontFamily: MONOSPACE }}>
+            {segment.detail}
+          </Text>
+        ) : null}
+      </View>
+      {segment.feedback ? <RichText text={segment.feedback} theme={theme} /> : null}
     </View>
   );
 }

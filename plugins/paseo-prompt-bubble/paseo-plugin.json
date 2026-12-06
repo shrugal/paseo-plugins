@@ -1,7 +1,7 @@
 {
   "id": "prompt-bubble",
   "name": "Prompt bubble",
-  "description": "Draws your prompts with Markdown, pasted images and annotation cards.",
+  "description": "Draws your prompts with Markdown, pasted images and annotation quotes.",
   "requirements": {
     "paseo": ">=0.19.0"
   }

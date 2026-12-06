@@ -6,11 +6,13 @@ plugin draws the same prompt with formatting.
 
 ## What it draws
 
-- **Markdown.** Headings, lists, emphasis, links, and code, with Paseo's own Markdown style.
+- **Markdown.** Headings, lists, emphasis, links, and code, with Paseo's own Markdown style. Fenced
+  code blocks get their own background, so they stand out from the bubble.
 - **Pasted images.** Thumbnails above the text. Selecting one opens it full size.
-- **Annotations as quote cards.** A `<chat-selection>` block, as the annotations plugin writes it,
-  becomes a card with the quoted passage, where it came from, and your comment. A `<browser-element>`
-  block becomes a card with the page's host, the element's text, and its selector.
+- **Annotations as quotes.** A `<chat-selection>` block, as the annotations plugin writes it,
+  becomes a Markdown-style quote of the passage, labelled with where it came from, followed by your
+  comment. A `<browser-element>` block becomes a quote of the element's text, labelled with the
+  page's host, with its selector.
 - **Copy and time.** Each prompt shows when it was sent and a button that copies the prompt as sent.
 
 ## How it works

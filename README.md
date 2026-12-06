@@ -10,10 +10,10 @@ Install any plugin straight from this repository by pointing at its folder:
 paseo plugin add git:shrugal/paseo-plugins:plugins/<name>
 ```
 
-| Folder                                                       | What it does                                                         |
-| ------------------------------------------------------------ | -------------------------------------------------------------------- |
-| [`plugins/paseo-gitlab`](plugins/paseo-gitlab)               | Mini GitLab in Paseo: explorer UI, CLI and MCP server                |
-| [`plugins/paseo-prompt-bubble`](plugins/paseo-prompt-bubble) | Draws your prompts with Markdown, pasted images and annotation cards |
+| Folder                                                       | What it does                                                          |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- |
+| [`plugins/paseo-gitlab`](plugins/paseo-gitlab)               | Mini GitLab in Paseo: explorer UI, CLI and MCP server                 |
+| [`plugins/paseo-prompt-bubble`](plugins/paseo-prompt-bubble) | Draws your prompts with Markdown, pasted images and annotation quotes |
 
 Use `--ref <branch|tag|commit>` to pick a version for the first install.
 
