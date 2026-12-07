@@ -1,9 +1,10 @@
 import type { EditorView } from '@codemirror/view';
 import type { PluginTheme } from '@getpaseo/plugin';
 import { appendCode } from './tooltip-code.ts';
+import { appendMarkdown } from './markdown.ts';
 import { Completions } from './completion.ts';
 import { nativeEditors, editorBuffers, type Binding } from './native.ts';
-import { positionOffset, type Diagnostic, type EditorApi, type Signature } from '../shared/contracts.ts';
+import { positionOffset, type Diagnostic, type EditorApi, type Signature, type TooltipBlock } from '../shared/contracts.ts';
 
 export type IntelligenceColors = Pick<PluginTheme['colors'], 'border' | 'surface0' | 'foreground' | 'accent'>;
 type RecordState = { binding: Binding; doc: EditorView['state']['doc']; changed: number; checked: number; pending: boolean; error?: string; diagnostics: Diagnostic[] };
@@ -42,6 +43,17 @@ export class Intelligence {
 [data-testid="file-source-editor"] .cm-tooltip-autocomplete {background:${colors.surface0};color:${colors.foreground};border-color:${colors.border}}
 [data-testid="file-source-editor"] .cm-tooltip-autocomplete > ul > li[aria-selected="true"] {background:${colors.accent};color:${colors.surface0}}
 #${this.id} code {font:inherit}
+#${this.id} [data-markdown] {white-space:normal;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#${this.id} [data-markdown] :is(p,ul,ol,pre,blockquote,h1,h2,h3,h4,h5,h6) {margin:0 0 6px}
+#${this.id} [data-markdown] > :last-child {margin-bottom:0}
+#${this.id} [data-markdown] :is(ul,ol) {padding-left:20px}
+#${this.id} [data-markdown] :is(h1,h2,h3,h4,h5,h6) {font-size:1em;font-weight:600}
+#${this.id} [data-markdown] hr {border:0;border-top:1px solid ${colors.border};margin:6px 0}
+#${this.id} [data-markdown] blockquote {padding-left:8px;border-left:2px solid ${colors.border}}
+#${this.id} [data-markdown] code {font-family:var(--lsp-code-font)}
+#${this.id} [data-markdown] :not(pre) > code {padding:0 3px;border-radius:3px;background:color-mix(in srgb,${colors.foreground} 8%,transparent)}
+#${this.id} [data-markdown] pre {white-space:pre-wrap}
+#${this.id} [data-markdown] a {color:${colors.accent};text-decoration:underline}
 #${this.id} .tok-keyword {color:color-mix(in srgb,#b06acb 75%,${colors.foreground})}
 #${this.id} .tok-typeName, #${this.id} .tok-className {color:color-mix(in srgb,#399b93 75%,${colors.foreground})}
 #${this.id} .tok-string, #${this.id} .tok-string2 {color:color-mix(in srgb,#b17d3d 75%,${colors.foreground})}
@@ -85,6 +97,7 @@ export class Intelligence {
   };
   private showTooltip(text: string, x: number, y: number, binding: Binding) {
     this.tooltip.style.fontFamily = getComputedStyle(binding.view.contentDOM).fontFamily || 'monospace';
+    this.tooltip.style.setProperty('--lsp-code-font', this.tooltip.style.fontFamily);
     this.tooltip.dataset.lspTooltip = ''; this.tooltip.textContent = text; this.tooltip.style.display = 'block';
     this.positionTooltip(x, y);
   }
@@ -100,14 +113,20 @@ export class Intelligence {
       if (this.stopped || request !== this.hoverRequest || binding.view.state.doc !== doc || siblings.some((item, index) => item.view.state.doc !== docs[index])) return;
       if (response.hover) {
         this.showTooltip('', x, y, binding);
-        for (const block of response.hover) {
-          const element = document.createElement(block.language ? 'code' : 'div'); element.style.display = 'block'; element.style.marginBottom = '6px';
-          if (block.language) appendCode(element, block.text, block.language); else element.textContent = block.text;
-          this.tooltip.append(element);
-        }
+        this.appendBlocks(response.hover);
         this.positionTooltip(x, y);
       }
     } catch { /* Background mouseovers must not interrupt editing or produce repeated error toasts. */ }
+  }
+  // Code and plain text keep the editor font; Markdown prose uses the UI font, with code spans in the editor font.
+  private appendBlocks(blocks: TooltipBlock[]) {
+    for (const block of blocks) {
+      const element = document.createElement(block.language ? 'code' : 'div'); element.style.display = 'block'; element.style.marginBottom = '6px';
+      if (block.language) appendCode(element, block.text, block.language);
+      else if (block.markdown) { element.dataset.markdown = ''; appendMarkdown(element, block.text, appendCode); }
+      else element.textContent = block.text;
+      this.tooltip.append(element);
+    }
   }
   private async signature(context: NonNullable<Intelligence['signatureContext']>) {
     this.signaturePending = true; context.requested = true;
@@ -133,7 +152,7 @@ export class Intelligence {
       appendCode(label, signature.label.slice(0, start), binding.path); label.append(active); appendCode(label, signature.label.slice(end), binding.path);
     } else appendCode(label, signature.label, binding.path);
     this.tooltip.append(label);
-    if (signature.documentation) { const docs = document.createElement('div'); docs.style.marginTop = '6px'; docs.textContent = signature.documentation; this.tooltip.append(docs); }
+    if (signature.documentation) { label.style.marginBottom = '6px'; label.style.display = 'block'; this.appendBlocks(signature.documentation); }
     if (signature.count > 1) { const overload = document.createElement('div'); overload.textContent = `Overload ${signature.index + 1} of ${signature.count}`; this.tooltip.append(overload); }
     this.positionTooltip(x, y);
   }

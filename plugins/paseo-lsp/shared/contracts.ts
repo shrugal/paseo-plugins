@@ -12,9 +12,11 @@ export type Target = z.output<typeof target>;
 export const buffer = z.object({ path, text: z.string().max(MAX_BYTES) });
 export const diagnostic = z.object({ range, message: z.string().max(8000), severity: z.number().int().min(1).max(4).default(1), source: z.string().max(200).optional(), code: z.union([z.string(), z.number()]).optional() });
 export type Diagnostic = z.output<typeof diagnostic>;
-export const signature = z.object({ label: z.string().max(8000), parameter: z.tuple([z.number().int().min(0), z.number().int().min(0)]).optional(), documentation: z.string().max(32_000).optional(), index: z.number().int().min(0), count: z.number().int().min(1).max(100) });
+// Prose blocks marked as Markdown are parsed on the client into text nodes and a fixed set of elements; server HTML never runs.
+export const tooltipBlock = z.object({ text: z.string().max(32_000), language: z.string().max(80).optional(), markdown: z.boolean().optional() });
+export type TooltipBlock = z.output<typeof tooltipBlock>;
+export const signature = z.object({ label: z.string().max(8000), parameter: z.tuple([z.number().int().min(0), z.number().int().min(0)]).optional(), documentation: z.array(tooltipBlock).max(2).optional(), index: z.number().int().min(0), count: z.number().int().min(1).max(100) });
 export type Signature = z.output<typeof signature>;
-export const tooltipBlock = z.object({ text: z.string().max(32_000), language: z.string().max(80).optional() });
 export const completion = z.object({ label: z.string().max(8000), insertText: z.string().max(32000), range: range.optional(), detail: z.string().max(8000).optional() });
 export type Completion = z.output<typeof completion>;
 export const inspection = z.object({ completions: z.array(completion).max(500).optional(), diagnostics: z.array(diagnostic).max(1000), hover: z.array(tooltipBlock).max(128).nullable().optional(), signature: signature.nullable().optional() });
