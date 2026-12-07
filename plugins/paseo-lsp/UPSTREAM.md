@@ -21,6 +21,7 @@ These are written in upstream's style, one commit each, so they can go back upst
 - Hover and signature documentation is rendered as Markdown. This adds the `mdast-util-from-markdown` dependency.
 - Tooltip code uses the editor's own parsers and highlight style, found through the same bundle lookup as completion.
 - Ctrl/Cmd+hover underlines a symbol whose definition resolves.
+- The server lists a file's symbols and searches workspace symbols across every server configured for the workspace.
 
 These stay in this copy:
 

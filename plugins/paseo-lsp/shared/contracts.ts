@@ -27,11 +27,23 @@ export const restart = defineRpc({ name: 'editor.restart', input: workspace, out
 export const release = defineRpc({ name: 'editor.release', input: workspace.extend({ editorId: z.string().min(1).max(100) }), output: z.object({}) });
 export const rename = defineRpc({ name: 'editor.rename', input: file.extend({ editorId: z.string().min(1).max(100), position: point, buffers: z.array(buffer).min(1).max(30), newName: z.string().min(1).max(8000).optional() }), output: z.object({ placeholder: z.string().optional(), files: z.array(z.object({ path, text: z.string(), edits: z.array(z.object({ range, newText: z.string() })) })).max(30) }) });
 export type RenameResult = RpcOutput<typeof rename>;
+// Symbols of one file in source order; a symbol's children follow it with a greater depth.
+const symbolKind = z.number().int().min(1).max(26);
+export const outlineSymbol = z.object({ name: z.string().max(1000), detail: z.string().max(1000).optional(), kind: symbolKind, depth: z.number().int().min(0).max(31), range, selection: range });
+export type OutlineSymbol = z.output<typeof outlineSymbol>;
+export const symbols = defineRpc({ name: 'editor.symbols', input: file.extend({ editorId: z.string().min(1).max(100), buffers: z.array(buffer).min(1).max(30) }), output: z.object({ symbols: z.array(outlineSymbol).max(5000), omitted: z.number().int().min(0), note: z.string().max(2000).optional() }) });
+export type SymbolsResult = RpcOutput<typeof symbols>;
+export const symbolMatch = z.object({ name: z.string().max(1000), kind: symbolKind, container: z.string().max(1000).optional(), path: z.string(), range });
+export type SymbolMatch = z.output<typeof symbolMatch>;
+export const workspaceSymbols = defineRpc({ name: 'editor.workspace-symbols', input: workspace.extend({ editorId: z.string().min(1).max(100), query: z.string().min(1).max(500), buffers: z.array(buffer).max(30) }), output: z.object({ matches: z.array(symbolMatch).max(200), omitted: z.number().int().min(0), notes: z.array(z.string().max(2000)).max(32) }) });
+export type WorkspaceSymbolsResult = RpcOutput<typeof workspaceSymbols>;
 export type EditorApi = {
   rename(input: RpcInput<typeof rename>): Promise<RenameResult>;
   inspect(input: RpcInput<typeof inspect>): Promise<Inspection>;
   lookup(input: RpcInput<typeof lookup>): Promise<RpcOutput<typeof lookup>>;
   release(input: RpcInput<typeof release>): Promise<RpcOutput<typeof release>>;
+  symbols(input: RpcInput<typeof symbols>): Promise<SymbolsResult>;
+  workspaceSymbols(input: RpcInput<typeof workspaceSymbols>): Promise<WorkspaceSymbolsResult>;
 };
 export function positionOffset(text: string, position: z.output<typeof point>) {
   const lines = text.split('\n');

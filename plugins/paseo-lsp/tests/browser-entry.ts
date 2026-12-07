@@ -24,6 +24,7 @@ const api: EditorApi = {
     const response = nextResponse; nextResponse = undefined;
     return response instanceof Error ? Promise.reject(response) : response ? Promise.resolve(response) : call('lookup', input);
   }, release: input => call('release', input),
+  symbols: input => call('symbols', input), workspaceSymbols: input => call('workspaceSymbols', input),
 };
 async function call(method: string, input: unknown) {
   const response = await fetch('/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method, input }) });

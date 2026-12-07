@@ -4,15 +4,16 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timers';
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, ResponseError, ErrorCodes } from 'vscode-jsonrpc/node';
 import { z } from 'zod';
-import { buffer, point, range, type Target, positionOffset, diagnostic, type Inspection, type RenameResult } from '../shared/contracts.ts';
+import { buffer, point, range, type Target, positionOffset, diagnostic, type Inspection, type RenameResult, type SymbolsResult, type WorkspaceSymbolsResult } from '../shared/contracts.ts';
 import { readConfig, selectServer, CONFIG_FILE, type Profile, type ScopedServer } from './config.ts';
 import { extname } from 'node:path';
 import { hoverContent, signatureInfo } from './details.ts';
 import { contained, checkedText } from './files.ts';
 import { renameFiles } from './rename.ts';
+import { outlineSymbols, rankMatches, workspaceMatches, MAX_MATCHES } from './symbols.ts';
 
 const provider = z.union([z.boolean(), z.record(z.string(), z.unknown())]);
-const initialization = z.object({ capabilities: z.object({ positionEncoding: z.string().optional(), definitionProvider: provider.optional(), referencesProvider: provider.optional(), diagnosticProvider: provider.optional(), hoverProvider: provider.optional(), signatureHelpProvider: provider.optional(), completionProvider: provider.optional(), renameProvider: provider.optional() }) });
+const initialization = z.object({ capabilities: z.object({ positionEncoding: z.string().optional(), definitionProvider: provider.optional(), referencesProvider: provider.optional(), diagnosticProvider: provider.optional(), hoverProvider: provider.optional(), signatureHelpProvider: provider.optional(), completionProvider: provider.optional(), renameProvider: provider.optional(), documentSymbolProvider: provider.optional(), workspaceSymbolProvider: provider.optional() }) });
 const completionItem = z.object({ label: z.string().max(8000), insertText: z.string().max(32000).optional(), insertTextFormat: z.number().optional(), detail: z.string().max(8000).optional(), textEdit: z.object({ newText: z.string().max(32000), range }).optional(), additionalTextEdits: z.array(z.unknown()).optional(), command: z.unknown().optional() });
 export function completionItems(value: unknown) {
   const response = z.union([z.null(), z.array(z.unknown()), z.object({ items: z.array(z.unknown()) })]).parse(value);
@@ -49,6 +50,7 @@ export function configurationSection(settings: Record<string, unknown> | undefin
   }
   return value ?? null;
 }
+const symbolKind = { valueSet: Array.from({ length: 26 }, (_, index) => index + 1) };
 const location = z.object({ uri: z.string(), range });
 const link = z.object({ targetUri: z.string(), targetRange: range, targetSelectionRange: range });
 const locations = z.union([z.null(), location, z.array(z.union([location, link]))]);
@@ -79,6 +81,7 @@ class Session {
   connection: ReturnType<typeof createMessageConnection>;
   ready: Promise<z.output<typeof initialization>['capabilities']>;
   lastUsed = Date.now();
+  readonly started = Date.now();
   private diagnostics = new Map<string, { version?: number; items: Inspection["diagnostics"] }>();
   private documents = new Map<string, { text: string; version: number }>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -118,7 +121,7 @@ class Session {
       const response = initialization.parse(await connection.sendRequest('initialize', {
         processId: process.pid, rootUri: pathToFileURL(root).href,
         workspaceFolders: [{ uri: pathToFileURL(root).href, name: root }],
-        capabilities: { general: { positionEncodings: ['utf-16'] }, workspace: { configuration: true, didChangeConfiguration: { dynamicRegistration: false }, workspaceFolders: true, workspaceEdit: { documentChanges: true } }, window: { workDoneProgress: true }, textDocument: { definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true }, hover: { contentFormat: ['markdown', 'plaintext'] }, signatureHelp: { contextSupport: true, signatureInformation: { documentationFormat: ['plaintext', 'markdown'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } }, publishDiagnostics: { versionSupport: true }, diagnostic: { dynamicRegistration: false } } },
+        capabilities: { general: { positionEncodings: ['utf-16'] }, workspace: { configuration: true, didChangeConfiguration: { dynamicRegistration: false }, workspaceFolders: true, workspaceEdit: { documentChanges: true }, symbol: { symbolKind } }, window: { workDoneProgress: true }, textDocument: { definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true }, hover: { contentFormat: ['markdown', 'plaintext'] }, signatureHelp: { contextSupport: true, signatureInformation: { documentationFormat: ['plaintext', 'markdown'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } }, publishDiagnostics: { versionSupport: true }, diagnostic: { dynamicRegistration: false }, documentSymbol: { hierarchicalDocumentSymbolSupport: true, symbolKind } } },
         initializationOptions: config.initializationOptions,
       }));
       if (response.capabilities.positionEncoding && response.capabilities.positionEncoding !== 'utf-16') throw new Error('Language server selected an unsupported position encoding. UTF-16 is required.');
@@ -129,7 +132,7 @@ class Session {
     })();
     void this.ready.catch(() => {});
   }
-  query(files: { absolute: string; text: string; languageId: string }[], absolute: string, position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename', timeoutMs: number, newName?: string) {
+  query(files: { absolute: string; text: string; languageId: string }[], absolute: string, position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename' | 'symbols' | 'workspaceSymbols', timeoutMs: number, newName?: string, search?: string) {
     const work = this.queue.catch(() => {}).then(async () => {
       if (this.closing) throw new Error('Language server session closed. Retry navigation.');
       this.lastUsed = Date.now();
@@ -154,6 +157,18 @@ class Session {
               this.diagnostics.delete(uri);
               await this.connection.sendNotification('textDocument/didChange', { textDocument: { uri, version: old.version + 1 }, contentChanges: [{ text: file.text }] });
               this.documents.set(uri, { text: file.text, version: old.version + 1 });
+            }
+          }
+          if (kind === 'symbols' || kind === 'workspaceSymbols') {
+            if (kind === 'workspaceSymbols' && !capabilities.workspaceSymbolProvider) return { matches: [], omitted: 0, unsupported: true };
+            if (kind === 'symbols' && !capabilities.documentSymbolProvider) return { symbols: [], omitted: 0, note: 'The language server does not list symbols.' };
+            try {
+              if (kind === 'symbols') return outlineSymbols(absolute, await this.connection.sendRequest('textDocument/documentSymbol', { textDocument: { uri: pathToFileURL(absolute).href } }));
+              return await workspaceMatches(this.root, await this.connection.sendRequest('workspace/symbol', { query: search ?? '' }));
+            } catch (error) {
+              // A server that cannot answer yet, as tsserver before one of its files is open, keeps running.
+              if (!(error instanceof ResponseError)) throw error;
+              return kind === 'symbols' ? { symbols: [], omitted: 0, note: error.message } : { matches: [], omitted: 0, note: error.message, failed: true };
             }
           }
           if (kind === 'rename') {
@@ -233,16 +248,43 @@ export class Languages {
   async rename(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, newName?: string) {
     return await this.request(root, editorId, path, buffers, position, 'rename', 30_000, newName) as RenameResult;
   }
-  private async request(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename', timeoutMs: number, newName?: string): Promise<{ targets: Target[]; omitted: number } | Inspection | RenameResult> {
+  async symbols(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[]) {
+    return await this.request(root, editorId, path, buffers, { line: 0, character: 0 }, 'symbols', 30_000) as SymbolsResult;
+  }
+  // Every server configured for the workspace searches at once, including servers that no open file has started.
+  // A server that takes longer than `wait` is left to finish in the background and reported in a note.
+  async workspaceSymbols(root: string, editorId: string, query: string, buffers: z.output<typeof buffer>[], wait = 10_000): Promise<WorkspaceSymbolsResult> {
     if (this.stopped) throw new Error('Editor plugin stopped.');
     root = await realpath(root);
     let servers: ScopedServer[];
     try { servers = await readConfig(root, await this.defaults()); }
     catch (error) { await this.reconcile(root, []); throw error; }
     await this.reconcile(root, servers);
-    const file = await contained(root, path);
-    const config = selectServer(servers, file.path);
-    if (!config) throw new Error(`No LSP covers "${file.path}". Configure it in ${CONFIG_FILE} or in the plugin's default servers.`);
+    const groups = [];
+    for (const config of servers) groups.push({ config, files: await this.files(root, servers, config, buffers) });
+    if (this.stopped) throw new Error('Editor plugin stopped.');
+    if (this.configs.get(root) !== JSON.stringify(servers)) return this.workspaceSymbols(root, editorId, query, buffers, wait);
+    const answers = await Promise.all(groups.map(async ({ config, files }) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const { key, session } = this.session(root, editorId, config);
+        const work = session.query(files, '', { line: 0, character: 0 }, 'workspaceSymbols', 30_000, undefined, query) as Promise<{ matches: WorkspaceSymbolsResult['matches']; omitted: number; note?: string; failed?: boolean; unsupported?: boolean }>;
+        void work.catch(() => { if (this.sessions.get(key) === session) this.sessions.delete(key); });
+        const slow = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), wait); });
+        const result = await Promise.race([work, slow]);
+        if (!result) return { matches: [], omitted: 0, note: `"${config.name}" did not answer within ${wait / 1000} seconds.` };
+        if (result.unsupported) return { ...result, note: `"${config.name}" does not search the workspace.` };
+        if (result.failed && !files.length) return { ...result, note: `"${config.name}" searches only once one of its files is open.` };
+        if (result.note) return { ...result, note: `"${config.name}": ${result.note.split('\n')[0].slice(0, 300)}` };
+        if (!result.matches.length && Date.now() - session.started < 5000) return { ...result, note: `"${config.name}" just started and may not have read the workspace yet. Search again in a moment.` };
+        return result;
+      } catch (error) { return { matches: [], omitted: 0, note: `"${config.name}": ${(error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 300)}` }; }
+      finally { clearTimeout(timer); }
+    }));
+    const matches = rankMatches(answers.flatMap(answer => answer.matches), query);
+    return { matches: matches.slice(0, MAX_MATCHES), omitted: answers.reduce((sum, answer) => sum + answer.omitted, 0) + Math.max(0, matches.length - MAX_MATCHES), notes: answers.flatMap(answer => answer.note ? [answer.note] : []).slice(0, 32) };
+  }
+  private async files(root: string, servers: ScopedServer[], config: ScopedServer, buffers: z.output<typeof buffer>[]) {
     let total = 0;
     const files = [];
     for (const buffer of buffers) {
@@ -254,19 +296,36 @@ export class Languages {
       const languageId = config.languages[extname(resolved.path).slice(1).toLowerCase()];
       files.push({ ...resolved, text: buffer.text, languageId });
     }
-    const active = files.find(item => item.absolute === file.absolute);
-    if (!active) throw new Error('Active editor buffer was not supplied for this language server.');
-    positionOffset(active.text, position);
-    if (this.stopped) throw new Error('Editor plugin stopped.');
-    // Another lookup can reload config while buffer paths are being resolved.
-    if (this.configs.get(root) !== JSON.stringify(servers)) return this.request(root, editorId, path, buffers, position, kind, timeoutMs, newName);
+    return files;
+  }
+  private session(root: string, editorId: string, config: ScopedServer) {
     const key = JSON.stringify([root, editorId, config]);
     let session = this.sessions.get(key);
     if (!session) {
       if (this.sessions.size >= 16) throw new Error('Too many editor language sessions. Close another editor and retry.');
       session = new Session(root, config); this.sessions.set(key, session);
     }
-    try { return await session.query(files, file.absolute, position, kind, timeoutMs, newName); }
+    return { key, session };
+  }
+  private async request(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename' | 'symbols', timeoutMs: number, newName?: string): Promise<{ targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult> {
+    if (this.stopped) throw new Error('Editor plugin stopped.');
+    root = await realpath(root);
+    let servers: ScopedServer[];
+    try { servers = await readConfig(root, await this.defaults()); }
+    catch (error) { await this.reconcile(root, []); throw error; }
+    await this.reconcile(root, servers);
+    const file = await contained(root, path);
+    const config = selectServer(servers, file.path);
+    if (!config) throw new Error(`No LSP covers "${file.path}". Configure it in ${CONFIG_FILE} or in the plugin's default servers.`);
+    const files = await this.files(root, servers, config, buffers);
+    const active = files.find(item => item.absolute === file.absolute);
+    if (!active) throw new Error('Active editor buffer was not supplied for this language server.');
+    positionOffset(active.text, position);
+    if (this.stopped) throw new Error('Editor plugin stopped.');
+    // Another lookup can reload config while buffer paths are being resolved.
+    if (this.configs.get(root) !== JSON.stringify(servers)) return this.request(root, editorId, path, buffers, position, kind, timeoutMs, newName);
+    const { key, session } = this.session(root, editorId, config);
+    try { return await session.query(files, file.absolute, position, kind, timeoutMs, newName) as { targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult; }
     catch (error) { if (this.sessions.get(key) === session) this.sessions.delete(key); throw error; }
   }
   private async reconcile(root: string, servers: ScopedServer[]) {

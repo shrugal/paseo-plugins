@@ -8,7 +8,7 @@ const documents = new Set();
 connection.onRequest('initialize', params => {
   options = params.initializationOptions;
   record({ event: 'initialize', cwd: process.cwd(), params });
-  return { capabilities: { definitionProvider: true, referencesProvider: true, ...(options?.pull ? { diagnosticProvider: {} } : {}) } };
+  return { capabilities: { definitionProvider: true, referencesProvider: true, ...(options?.pull ? { diagnosticProvider: {} } : {}), ...(options?.symbols ? { workspaceSymbolProvider: true } : {}) } };
 });
 // Ask for the sections a test lists, as servers that pull settings do, and record pushed settings.
 let configured = Promise.resolve();
@@ -25,5 +25,11 @@ connection.onRequest('textDocument/definition', async params => {
   await configured;
   record({ event: 'query', documents: [...documents] });
   return { uri: options?.target ?? params.textDocument.uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } };
+});
+// Workspace symbols a test lists, after an optional delay, with the workspace root in place of {root}.
+connection.onRequest('workspace/symbol', async params => {
+  record({ event: 'workspaceSymbol', query: params.query });
+  await new Promise(resolve => setTimeout(resolve, options?.symbolDelay ?? 0));
+  return JSON.parse(JSON.stringify(options.symbols).replaceAll('{root}', options.root));
 });
 connection.listen();

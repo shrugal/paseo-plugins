@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Platform } from 'react-native';
 import { useRpc, type PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { useToast } from '@getpaseo/plugin/client/react-native';
-import { lookup, release, inspect, rename } from '../shared/contracts.ts';
+import { lookup, release, inspect, rename, symbols, workspaceSymbols } from '../shared/contracts.ts';
 import { Intelligence } from './intelligence.ts';
 import { NativeNavigation } from './native.ts';
 
@@ -10,8 +10,8 @@ const adapters = new Map<string, { navigation: NativeNavigation; intelligence: I
 export function NativeInstaller({ host, theme, openResults, openDiff }: PluginSidebarItemProps & { openResults(workspaceId: string): void; openDiff(workspaceId: string): void }) {
   const toast = useToast();
   const notify = useMemo(() => (message: string, error = false) => { if (error) toast.error(message); else toast.show(message); }, [toast]);
-  const find = useRpc(lookup), close = useRpc(release), analyze = useRpc(inspect), changeName = useRpc(rename);
-  const api = useMemo(() => ({ lookup: find, release: close, inspect: analyze, rename: changeName }), [find, close, analyze, changeName]);
+  const find = useRpc(lookup), close = useRpc(release), analyze = useRpc(inspect), changeName = useRpc(rename), outline = useRpc(symbols), search = useRpc(workspaceSymbols);
+  const api = useMemo(() => ({ lookup: find, release: close, inspect: analyze, rename: changeName, symbols: outline, workspaceSymbols: search }), [find, close, analyze, changeName, outline, search]);
   const current = useRef<{ navigation: NativeNavigation; intelligence: Intelligence } | null>(null);
   useEffect(() => {
     if (Platform.OS !== 'web') return;

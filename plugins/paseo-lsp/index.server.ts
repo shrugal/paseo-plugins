@@ -1,5 +1,5 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { lookup, release, inspect, rename, restart } from './shared/contracts.ts';
+import { lookup, release, inspect, rename, restart, symbols, workspaceSymbols } from './shared/contracts.ts';
 import { Languages } from './server/languages.ts';
 import { defaultServers } from './shared/settings.ts';
 
@@ -27,6 +27,16 @@ export default function contribute(server: PluginServerContext) {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
     if (!workspace) throw new Error('Workspace is unavailable.');
     return languages.rename(workspace.workspaceDirectory, editorId, path, buffers, position, newName);
+  });
+  server.handle(symbols, async ({ workspaceId, editorId, path, buffers }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    if (!workspace) throw new Error('Workspace is unavailable.');
+    return languages.symbols(workspace.workspaceDirectory, editorId, path, buffers);
+  });
+  server.handle(workspaceSymbols, async ({ workspaceId, editorId, query, buffers }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    if (!workspace) throw new Error('Workspace is unavailable.');
+    return languages.workspaceSymbols(workspace.workspaceDirectory, editorId, query, buffers);
   });
   server.handle(restart, async ({ workspaceId }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
