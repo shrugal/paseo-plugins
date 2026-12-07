@@ -167,23 +167,21 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
 
   return <View style={{ gap: layout.compact ? 16 : 24 }}>
     <SettingsSection title="Default servers" info={INTRO}>
-      <SettingsCard>{status}</SettingsCard>
+      <SettingsCard>
+        {status}
+        <SettingsSelect label="Start from" value={preset} options={presets.map(item => ({ label: item.label, value: item.id }))} onValueChange={setPreset} />
+        <SettingsAction label="Add a server" hint="It is added below. Every field can be changed afterwards." actionLabel="Add" onPress={() => edit(servers => [...servers, presetDraft(preset, servers)])} />
+      </SettingsCard>
     </SettingsSection>
-    {draft.servers.length ? null : <Text style={[s.hint, { paddingHorizontal: 4 }]}>{`No default servers yet. Each workspace needs its own ${CONFIG_FILE} until you add one below.`}</Text>}
+    {draft.servers.length ? null : <Text style={[s.hint, { paddingHorizontal: 4 }]}>{`No default servers yet. Each workspace needs its own ${CONFIG_FILE} until you add one above.`}</Text>}
     {draft.servers.map(server => <ServerCard key={server.key} server={server} generation={draft.generation} errors={errors} s={s} colors={theme.colors}
       change={update => edit(servers => servers.map(item => item.key === server.key ? update(item) : item))}
       remove={() => edit(servers => servers.filter(item => item.key !== server.key))} />)}
-    <SettingsSection title="Add a server">
-      <SettingsCard>
-        <SettingsSelect label="Start from" value={preset} options={presets.map(item => ({ label: item.label, value: item.id }))} onValueChange={setPreset} />
-        <SettingsAction label="Add the server" hint="Every field can be changed afterwards." actionLabel="Add" onPress={() => edit(servers => [...servers, presetDraft(preset, servers)])} />
-      </SettingsCard>
-    </SettingsSection>
     <SettingsSection title="Export and import JSON">
       <SettingsCard>
-        <SettingsAction label="Copy as JSON" hint={`Copies these servers as a ${CONFIG_FILE} file, for a workspace that needs its own copy.`} actionLabel="Copy" onPress={() => void copy()} />
-        <Block label="Servers as JSON" hint={IMPORT} error={importError} s={s}>
-          <TextInput accessibilityLabel="Servers as JSON" style={[s.input, s.code]} value={pasted} multiline autoCapitalize="none" autoCorrect={false} placeholder={'{ "servers": { … } }'}
+        <SettingsAction label="Export as JSON" hint={`Copies these servers as a ${CONFIG_FILE} file, for a workspace that needs its own copy.`} actionLabel="Copy" onPress={() => void copy()} />
+        <Block label="Import as JSON" hint={IMPORT} error={importError} s={s}>
+          <TextInput accessibilityLabel="Import as JSON" style={[s.input, s.code]} value={pasted} multiline autoCapitalize="none" autoCorrect={false} placeholder={'{ "servers": { … } }'}
             onChangeText={text => { setPasted(text); setImportError(undefined); }} />
         </Block>
         <SettingsAction label="Merge into the servers above" actionLabel="Import" disabled={!pasted.trim()} onPress={importJson} />
