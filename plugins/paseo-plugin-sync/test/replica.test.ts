@@ -182,6 +182,73 @@ test("an excluded field keeps its local value and never triggers a sync", () => 
   );
 });
 
+test("a plugin turned back on keeps this host's version when no other host syncs it", () => {
+  const off = new Scope({ plugins: ["demo"], settings: [] });
+  const a = replica("a");
+  const b = replica("b");
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  a.receive([b.announce(off.rules())!]);
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), off);
+  const changed = a.scan(snapshot({ [DEMO]: gitPlugin("r2") }), everything);
+  assert.deepEqual(
+    changed.map((entry) => entry.value),
+    [gitPlugin("r2")],
+  );
+  assert.ok(changed[0]!.stamp.time > 0);
+});
+
+test("a plugin turned back on takes the shared version while another host syncs it", () => {
+  const off = new Scope({ plugins: ["demo"], settings: [] });
+  const a = replica("a");
+  const b = replica("b");
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  a.receive([b.announce(everything.rules())!]);
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), off);
+  assert.deepEqual(a.scan(snapshot({ [DEMO]: gitPlugin("r2") }), everything), []);
+  assert.deepEqual(
+    a.pending(snapshot({ [DEMO]: gitPlugin("r2") }), everything).map((entry) => entry.value),
+    [gitPlugin("r1")],
+  );
+});
+
+test("a plugin removed while off is installed again when turned back on, even with no other host", () => {
+  const off = new Scope({ plugins: ["demo"], settings: [] });
+  const a = replica("a");
+  const b = replica("b");
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  a.receive([b.announce(off.rules())!]);
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), off);
+  assert.deepEqual(a.scan(snapshot({}), everything), []);
+  assert.deepEqual(
+    a.pending(snapshot({}), everything).map((entry) => entry.value),
+    [gitPlugin("r1")],
+  );
+});
+
+test("a host is announced again only when its rules change or a day passed", () => {
+  const day = 86_400_000;
+  let now = day;
+  const a = replica("a", () => now);
+  assert.ok(a.announce(["demo"]));
+  assert.equal(a.announce(["demo"]), null);
+  assert.deepEqual(a.announce([])?.value, { excluded: [] });
+  now += day + 1;
+  assert.ok(a.announce([]));
+});
+
+test("hosts not heard from in 30 days no longer count and are pruned", () => {
+  const day = 86_400_000;
+  let now = day;
+  const a = replica("a", () => now);
+  const b = replica("b", () => now);
+  a.receive([b.announce([])!]);
+  assert.equal(a.syncedElsewhere(DEMO), true);
+  now += 31 * day;
+  assert.equal(a.syncedElsewhere(DEMO), false);
+  a.prune(90 * day);
+  assert.equal(a.entry("host/b"), undefined);
+});
+
 test("only newer stamps replace an entry", () => {
   const a = replica("a");
   const newer: Entry = { key: DEMO, stamp: { time: 10, counter: 0, host: "b" }, value: gitPlugin("r2") };

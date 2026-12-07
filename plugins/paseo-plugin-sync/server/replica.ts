@@ -1,6 +1,11 @@
 import { compareStamps, genesisStamp, HybridClock, type Stamp } from "./clock";
 import {
+  canonicalJson,
+  excludedBy,
   hashValue,
+  hostKey,
+  hostOf,
+  isObject,
   isRemoved,
   parseKey,
   pluginKey,
@@ -64,6 +69,16 @@ export class Replica {
       if (previous === hash) continue;
       const entry = this.entries.get(key);
       if (previous === undefined || previous === EXCLUDED) {
+        if (
+          previous === EXCLUDED &&
+          entry &&
+          !isRemoved(value) &&
+          !this.syncedElsewhere(key) &&
+          !sameProjection(scope, key, entry.value, value)
+        ) {
+          changed.push(this.put(key, this.clock.tick(), scope.publish(key, value, entry.value)));
+          continue;
+        }
         if (entry || isRemoved(value)) continue;
         changed.push(this.put(key, genesisStamp(this.host, startedAt), scope.publish(key, value, undefined)));
         continue;
@@ -73,6 +88,31 @@ export class Replica {
     }
     this.initializedAt = startedAt;
     return changed;
+  }
+
+  /** Tells other hosts what this one keeps out of sync, again once a day so they know it is still around. */
+  announce(rules: readonly string[]): Entry | null {
+    const key = hostKey(this.host);
+    const current = this.entries.get(key);
+    const value = { excluded: [...rules] };
+    if (
+      current &&
+      canonicalJson(current.value) === canonicalJson(value) &&
+      current.stamp.time > this.now() - HOST_REFRESH_MS
+    )
+      return null;
+    return this.put(key, this.clock.tick(), value);
+  }
+
+  /** Whether another host that announced itself recently still syncs the key. */
+  syncedElsewhere(key: string): boolean {
+    const since = this.now() - HOST_MAX_AGE_MS;
+    for (const [entryKey, entry] of this.entries) {
+      const host = hostOf(entryKey);
+      if (!host || host === this.host || entry.stamp.time < since) continue;
+      if (!excludedBy(announcedRules(entry.value), key)) return true;
+    }
+    return false;
   }
 
   publishAll(local: LocalSnapshot, scope: Scope): Entry[] {
@@ -89,8 +129,11 @@ export class Replica {
 
   receive(incoming: readonly Entry[]): Entry[] {
     const accepted: Entry[] = [];
+    const since = this.now() - HOST_MAX_AGE_MS;
     for (const entry of incoming) {
-      if (!parseKey(entry.key)) continue;
+      const host = hostOf(entry.key);
+      if (!parseKey(entry.key) && !host) continue;
+      if (host && entry.stamp.time < since) continue;
       this.clock.observe(entry.stamp);
       const current = this.entries.get(entry.key);
       if (current && compareStamps(entry.stamp, current.stamp) <= 0) continue;
@@ -128,9 +171,11 @@ export class Replica {
 
   prune(maxAgeMs: number): void {
     const cutoff = this.now() - maxAgeMs;
+    const hostCutoff = this.now() - HOST_MAX_AGE_MS;
     for (const [key, entry] of this.entries) {
       if (isRemoved(entry.value) && entry.stamp.time >= 0 && entry.stamp.time < cutoff)
         this.entries.delete(key);
+      else if (hostOf(key) && entry.stamp.time < hostCutoff) this.entries.delete(key);
     }
   }
 
@@ -167,6 +212,13 @@ export class Replica {
 }
 
 const EXCLUDED = "excluded";
+const HOST_REFRESH_MS = 86_400_000;
+const HOST_MAX_AGE_MS = 30 * 86_400_000;
+
+function announcedRules(value: JsonValue): string[] {
+  const excluded = isObject(value) ? value.excluded : undefined;
+  return Array.isArray(excluded) ? excluded.filter((rule): rule is string => typeof rule === "string") : [];
+}
 const REMOVED_HASH = hashValue(REMOVED);
 
 function localValue(key: string, local: LocalSnapshot): JsonValue | undefined {

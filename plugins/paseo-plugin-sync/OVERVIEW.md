@@ -52,7 +52,9 @@ stay as they are. Inbound hosts show their sync state and are renamed or removed
 - Turn a plugin off in the list to keep it out of sync on this host. Its changes are neither sent nor
   applied here, but the host still passes them on between other hosts. The switch itself installs or
   removes nothing. To remove a plugin from one host only, turn it off there first, then uninstall it.
-  Turned back on, the plugin takes the version the other hosts have.
+  Turned back on, the plugin takes the version the other hosts sync. If no other host syncs it, because
+  it is off everywhere, this host's version is sent instead. A plugin that was uninstalled here while
+  off is installed again either way.
 - Turn off a settings group to keep that plugin's settings different on this host.
 - Pick single settings fields under **Add a field** to keep only those on this host, for example a local
   path. Choose the settings, then the field. They are listed under **Fields kept on this host**, as

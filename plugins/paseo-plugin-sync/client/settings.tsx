@@ -28,7 +28,7 @@ const PLUGINS_INFO =
   "A plugin's switch covers only this host. Off, this host neither sends its changes to the plugin nor " +
   "applies changes from other hosts, but it still passes them on. The switch itself installs or removes " +
   "nothing. To remove a plugin only here, turn it off first, then uninstall it. Turned back on, the plugin " +
-  "takes the version the other hosts have.";
+  "takes the version the other hosts sync. If no other host syncs it, this host's version is sent instead.";
 
 export function SyncSettings({ theme }: PluginSurfaceProps) {
   const styles = useMemo(() => makeStyles(theme), [theme]);

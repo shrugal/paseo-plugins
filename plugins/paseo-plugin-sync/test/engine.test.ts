@@ -215,9 +215,10 @@ afterEach(async () => {
 
 function host(network: Network, serverId: string, config: Partial<SyncConfig> = {}) {
   const local = new FakeLocal();
+  const replica = new Replica(emptyState(serverId));
   const engine = new SyncEngine({
     self: { serverId, label: serverId },
-    replica: new Replica(emptyState(serverId)),
+    replica,
     local,
     transport: network.transport(serverId),
     store: { save: () => undefined, flush: async () => undefined },
@@ -228,7 +229,7 @@ function host(network: Network, serverId: string, config: Partial<SyncConfig> = 
   network.engines.set(serverId, engine);
   network.online.add(serverId);
   running.push(engine);
-  return { local, engine };
+  return { local, engine, replica };
 }
 
 async function eventually(check: () => void, timeoutMs = 2000): Promise<void> {
@@ -360,6 +361,54 @@ test("an excluded plugin is left alone, and its removal elsewhere does not remov
   assert.deepEqual(b.local.values.get(DEMO), gitPlugin("mine"));
   const status = b.engine.status().plugins.find((plugin) => plugin.id === "demo");
   assert.equal(status?.mode, "excluded");
+});
+
+test("a plugin every host turned off takes the version of the host that turns it back on", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  a.local.values.set(DEMO, gitPlugin("r1"));
+  network.link("a", "b");
+  a.engine.start();
+  b.engine.start();
+  await online(a.engine, "b");
+  await eventually(() => assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r1")));
+  await eventually(() => assert.equal(a.replica.syncedElsewhere(DEMO), true));
+
+  const off = { ...DEFAULT_CONFIG, excludePlugins: ["demo"] };
+  a.engine.configure(off);
+  b.engine.configure(off);
+  await eventually(() => assert.equal(a.replica.syncedElsewhere(DEMO), false));
+  a.local.set(DEMO, gitPlugin("r2"));
+  await a.engine.sync();
+  a.engine.configure({ ...DEFAULT_CONFIG });
+  await a.engine.sync();
+  assert.deepEqual(a.local.values.get(DEMO), gitPlugin("r2"));
+  assert.deepEqual(a.replica.entry(DEMO)?.value, gitPlugin("r2"));
+  assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r1"));
+
+  b.engine.configure({ ...DEFAULT_CONFIG });
+  await eventually(() => assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r2")));
+});
+
+test("a plugin turned back on while another host syncs it takes the shared version", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  a.local.values.set(DEMO, gitPlugin("r1"));
+  network.link("a", "b");
+  a.engine.start();
+  b.engine.start();
+  await online(a.engine, "b");
+  await eventually(() => assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r1")));
+  await eventually(() => assert.equal(a.replica.syncedElsewhere(DEMO), true));
+
+  a.engine.configure({ ...DEFAULT_CONFIG, excludePlugins: ["demo"] });
+  a.local.set(DEMO, gitPlugin("r2"));
+  await a.engine.sync();
+  a.engine.configure({ ...DEFAULT_CONFIG });
+  await eventually(() => assert.deepEqual(a.local.values.get(DEMO), gitPlugin("r1")));
+  assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r1"));
 });
 
 test("settings from another plugin version wait and say why", async () => {

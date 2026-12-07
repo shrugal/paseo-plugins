@@ -308,6 +308,8 @@ export class SyncEngine {
     for (let pass = 0; pass < MAX_PASSES; pass += 1) {
       const view = await this.snapshot();
       const scope = this.scope(view);
+      const announced = this.replica.announce(scope.rules());
+      if (announced) this.broadcast([announced], null);
       const changed = this.replica.scan(view.values, scope);
       if (changed.length > 0) {
         this.note(`Sent ${describe(changed, view)}`, "info");
@@ -369,7 +371,8 @@ export class SyncEngine {
   private receive(entries: Entry[], from: Peer): number {
     const accepted = this.replica.receive(entries);
     if (accepted.length === 0) return 0;
-    this.note(`Got ${describe(accepted, this.view)} from ${from.label}`, "info");
+    const shown = accepted.filter((entry) => parseKey(entry.key));
+    if (shown.length > 0) this.note(`Got ${describe(shown, this.view)} from ${from.label}`, "info");
     this.broadcast(accepted, from.serverId);
     this.store.save(this.replica.state());
     this.schedule();

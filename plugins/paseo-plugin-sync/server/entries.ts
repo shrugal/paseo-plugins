@@ -42,6 +42,22 @@ export function settingsKey(pluginId: string, settingsId: string): string {
   return `settings/${pluginId}/${settingsId}`;
 }
 
+/** A host's announcement of what it keeps out of sync, so others know who still syncs a plugin. */
+export function hostKey(serverId: string): string {
+  return `host/${serverId}`;
+}
+
+export function hostOf(key: string): string | null {
+  return key.startsWith("host/") && key.length > "host/".length ? key.slice("host/".length) : null;
+}
+
+/** Whether a host that announced these rules leaves the key out of sync. */
+export function excludedBy(rules: readonly string[], key: string): boolean {
+  const parsed = parseKey(key);
+  if (!parsed || rules.includes(parsed.pluginId)) return true;
+  return parsed.type === "settings" && rules.includes(`${parsed.pluginId}/${parsed.settingsId}`);
+}
+
 export function parseKey(key: string): EntryKey | null {
   const [type, pluginId, ...rest] = key.split("/");
   if (!pluginId) return null;
@@ -100,6 +116,11 @@ export class Scope {
     }
     this.settings = settings;
     this.keys = keys;
+  }
+
+  /** The plugins and settings groups this host keeps out of sync, without single fields. */
+  rules(): string[] {
+    return [...this.plugins, ...this.settings].sort();
   }
 
   includes(key: string): boolean {
