@@ -155,6 +155,8 @@ The diff supports:
 - **Side-by-side** or inline, and **hide whitespace-only changes**.
 - **Expand context** — pull in the unchanged lines around a hunk from the file at
   the head commit.
+- **Open the local file** from its header, when the workspace is a checkout of the
+  project — at the first change when it is on the MR's branch.
 - **Viewed** per file, remembered by a fingerprint of the diff so the mark lapses
   by itself when a new push changes that file; a counter in the header and an
   **Unviewed** filter in the tree.
@@ -242,6 +244,9 @@ Browse the project itself in the main area, the way GitLab's repository pages wo
 - **Branches** — search, how far each is **ahead and behind** the default branch,
   **compare**, **create a merge request** from a branch, create a new branch, and
   delete one (with confirmation; protected and default branches are safe).
+
+Commit and compare diffs offer **Open the local file** like the MR diff; a compare
+opens at the first change when the workspace is on that branch.
 
 ## Working with agents
 

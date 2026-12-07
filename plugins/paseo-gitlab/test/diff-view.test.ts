@@ -3,6 +3,7 @@ import test from "node:test";
 import { parseUnifiedDiff } from "../server/diff";
 import {
   contentHash,
+  firstChangedLine,
   hideWhitespace,
   sinceLastReview,
   splitRows,
@@ -97,4 +98,10 @@ test("since your last review: from the head you saw to the newest", () => {
   assert.equal(sinceLastReview(versions, "2026-09-04"), null);
   assert.equal(sinceLastReview(versions, null), null);
   assert.equal(sinceLastReview(versions, "2026-08-01"), null);
+});
+
+test("the local file opens at the first added line, or near a deletion", () => {
+  assert.equal(firstChangedLine(file("@@ -4,3 +4,3 @@\n line 4\n-old 5\n+line 5\n line 6\n")), 5);
+  assert.equal(firstChangedLine(file("@@ -4,3 +4,2 @@\n line 4\n-old 5\n line 6\n")), 4);
+  assert.equal(firstChangedLine(file("@@ -1,1 +0,0 @@\n-gone\n")), null);
 });

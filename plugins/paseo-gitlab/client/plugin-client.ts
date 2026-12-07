@@ -45,10 +45,14 @@ export const ITEM_PANEL_ID = "gitlab-item";
 export const ITEM_PANEL_PARAMS = z.object({ item: z.string().min(1) });
 
 interface ParamsLayout {
-  open(target: { panelId: string; params: Record<string, string> }): unknown;
+  open(target: { panelId: string; params: Record<string, string | number> }): unknown;
 }
 
-function openWithParams(workspaceId: string, panelId: string, params: Record<string, string>): boolean {
+function openWithParams(
+  workspaceId: string,
+  panelId: string,
+  params: Record<string, string | number>,
+): boolean {
   const layout = (
     current as unknown as { workspaceLayout?: (id: string) => ParamsLayout } | null
   )?.workspaceLayout?.(workspaceId);
@@ -76,6 +80,10 @@ export function openBoard(workspaceId: string): void {
 
 export function openRepository(workspaceId: string): void {
   current?.openPanel(REPO_PANEL_ID, { workspaceId, location: "workspace" });
+}
+
+export function openLocalFile(workspaceId: string, path: string, line: number | null): boolean {
+  return openWithParams(workspaceId, "paseo/file", line ? { path, lineStart: line } : { path });
 }
 
 export function openDiff(workspaceId: string, target: ItemRef): void {

@@ -27,7 +27,7 @@ import {
   usePendingComments,
 } from "../review-store";
 import { setViewed, useReviewedAt, useViewed } from "../viewed-store";
-import { diffsKey, FileDiff, fileKey, type DiffView } from "./changes";
+import { diffsKey, FileDiff, fileKey, useLocalFile, type DiffView } from "./changes";
 import { agentMessage, type CodeSelection } from "./code-comment";
 import { Button, Centered, errorText, HostContext, IconButton } from "./common";
 import { ProjectContext } from "./composer-tools";
@@ -699,6 +699,7 @@ function ReviewDiff({ target, ui, onPickOther }: { target: ItemRef; ui: Ui; onPi
   });
   const agents = useWorkspaceAgents(ui.workspaceId);
   const actions = useNoteActions(target, detail.data);
+  const localFile = useLocalFile(ui.workspaceId, target.projectPath);
   const review = reviewKey(target);
   const allPending = usePendingComments(review);
   const pending = allPending.filter((comment) => (comment.scope ?? "mr") === scopeKey);
@@ -1062,6 +1063,10 @@ function ReviewDiff({ target, ui, onPickOther }: { target: ItemRef; ui: Ui; onPi
                     view={view}
                     viewed={{ value: viewed.has(key), onChange: (value) => markViewed(file, value) }}
                     loadFile={loadFile(file)}
+                    onOpenLocal={localFile(
+                      file,
+                      headSha === data.diffRefs?.headSha ? data.sourceBranch : null,
+                    )}
                     ui={ui}
                   />
                 </View>

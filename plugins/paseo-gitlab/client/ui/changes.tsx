@@ -1,5 +1,6 @@
-import { openExternalUrl } from "@getpaseo/plugin/client";
+import { openExternalUrl, useWorkspace } from "@getpaseo/plugin/client";
 import { useRpc } from "../account";
+import { openLocalFile } from "../plugin-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { Fragment, useEffect, useMemo, useState } from "react";
 import { Icon, useToast } from "@getpaseo/plugin/client/react-native";
@@ -9,6 +10,7 @@ import {
   detailRpc,
   diffsRpc,
   fileLinesRpc,
+  workspaceRpc,
   type DiffFile,
   type DiffLine,
   type Discussion,
@@ -29,9 +31,10 @@ import {
 } from "./detail";
 import { lineNumber, rangeLabel, suggestionFor, type CodeSelection } from "./code-comment";
 import { highlightLine, languageOf, tokenPalette, type HighlightState, type Token } from "./highlight";
-import { hideWhitespace, splitRows, TAIL, withContext, type ShownLine } from "./diff-view";
+import { firstChangedLine, hideWhitespace, splitRows, TAIL, withContext, type ShownLine } from "./diff-view";
 import { detailKey } from "./queries";
 import { draftsKey, ReviewBar } from "./review";
+import { workspaceKey } from "./workspace-card";
 
 const MONO = Platform.select({ web: "ui-monospace, SFMono-Regular, Menlo, monospace", default: "Menlo" });
 
@@ -46,6 +49,32 @@ export function diffsKey(ref: ItemRef) {
 
 export function fileKey(file: DiffFile): string {
   return `${file.oldPath}\0${file.newPath}`;
+}
+
+export function useLocalFile(
+  workspaceId: string,
+  projectPath: string,
+): (file: DiffFile, headOf: string | null | undefined) => (() => void) | undefined {
+  const toast = useToast();
+  const readWorkspace = useRpc(workspaceRpc);
+  const directory = useWorkspace(workspaceId, (workspace) => workspace.directory);
+  const workspace = useQuery({
+    queryKey: workspaceKey(directory ?? ""),
+    queryFn: () => readWorkspace({ directory: directory ?? "" }),
+    enabled: Boolean(directory),
+  });
+  const checkout = workspace.data?.checkout;
+  return (file, headOf) => {
+    if (checkout?.projectPath !== projectPath || file.deletedFile) {
+      return undefined;
+    }
+    const line = headOf && checkout.branch === headOf ? firstChangedLine(file) : null;
+    return () => {
+      if (!openLocalFile(workspaceId, file.newPath, line)) {
+        toast.error("Paseo could not open the file.");
+      }
+    };
+  };
 }
 
 function inFile(discussion: Discussion, file: DiffFile): boolean {
@@ -365,6 +394,7 @@ export function FileDiff({
   view = {},
   viewed,
   loadFile,
+  onOpenLocal,
   ui,
 }: {
   file: DiffFile;
@@ -381,6 +411,7 @@ export function FileDiff({
   view?: DiffView;
   viewed?: { value: boolean; onChange: (value: boolean) => void };
   loadFile?: () => Promise<string[] | null>;
+  onOpenLocal?: () => void;
   ui: Ui;
 }) {
   const { styles, theme } = ui;
@@ -634,6 +665,15 @@ export function FileDiff({
         {threads.length > 0 ? <Text style={styles.small}>💬 {threads.length}</Text> : null}
         <Text style={[styles.small, { color: theme.colors.statusSuccess }]}>+{file.additions}</Text>
         <Text style={[styles.small, { color: theme.colors.statusDanger }]}>−{file.deletions}</Text>
+        {onOpenLocal ? (
+          <IconButton
+            icon="FileCode"
+            label="Open the local file"
+            onPress={onOpenLocal}
+            theme={theme}
+            styles={styles}
+          />
+        ) : null}
         {viewed ? <ViewedBox checked={viewed.value} onChange={viewed.onChange} ui={ui} /> : null}
       </Pressable>
       {expanded ? (
@@ -710,6 +750,7 @@ export function ChangesView({
     queryFn: () => readDiffs({ projectPath: itemRef.projectPath, iid: itemRef.iid }),
   });
   const actions = useNoteActions(itemRef, detail.data);
+  const localFile = useLocalFile(ui.workspaceId, itemRef.projectPath);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const files = diffs.data?.files ?? [];
@@ -857,6 +898,7 @@ export function ChangesView({
             canComment={data.canComment && data.diffRefs != null}
             canSuggest={data.canPush}
             loadFile={loadFile(file)}
+            onOpenLocal={localFile(file, data.sourceBranch)}
             expanded={isOpen(file)}
             onToggle={() =>
               setExpanded((current) => {

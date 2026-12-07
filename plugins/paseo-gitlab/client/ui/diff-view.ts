@@ -143,6 +143,11 @@ export function splitRows(lines: ShownLine[]): SplitRow[] {
   return rows;
 }
 
+export function firstChangedLine(file: Pick<DiffFile, "lines">): number | null {
+  const added = file.lines.find((line) => line.kind === "added");
+  return added?.newLine ?? file.lines.find((line) => line.kind === "context")?.newLine ?? null;
+}
+
 export function contentHash(file: Pick<DiffFile, "lines">): string {
   let hash = 5381;
   for (const line of file.lines) {

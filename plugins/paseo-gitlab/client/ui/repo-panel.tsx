@@ -24,7 +24,7 @@ import {
 import { AccountScope, useRpc } from "../account";
 import { useDiffTarget } from "../diff-target";
 import { openDiff } from "../plugin-client";
-import { FileDiff, fileKey } from "./changes";
+import { FileDiff, fileKey, useLocalFile } from "./changes";
 import { Badge, Button, Centered, ConfirmButton, errorText, HostContext, IconButton } from "./common";
 import type { Ui } from "./detail";
 import { timeAgo } from "./format";
@@ -38,7 +38,7 @@ const MAX_FILE_LINES = 3000;
 const TREE_WIDTH = 280;
 
 type Tab = "files" | "commits" | "branches";
-type Opened = { title: string; scope: DiffScope; webUrl: string; ref: string };
+type Opened = { title: string; scope: DiffScope; webUrl: string; ref: string; branch?: string };
 
 function repoKey(...parts: (string | number | undefined)[]) {
   return ["gitlab", "repo", ...parts] as const;
@@ -300,6 +300,7 @@ function DiffView({
   const { styles, theme } = ui;
   const readDiffs = useRpc(scopedDiffsRpc);
   const readFile = useRpc(fileLinesRpc);
+  const localFile = useLocalFile(ui.workspaceId, projectPath);
   const diffs = useQuery({
     queryKey: repoKey("diff", JSON.stringify(opened.scope)),
     queryFn: () => readDiffs(opened.scope),
@@ -379,6 +380,7 @@ function DiffView({
                         (result) => result.lines,
                       )
               }
+              onOpenLocal={localFile(file, opened.branch)}
               ui={ui}
             />
           ))}
@@ -633,6 +635,7 @@ function BranchRow({
                     scope: { kind: "compare", projectPath, from: base, to: branch.name, mergeBase: true },
                     webUrl: `${ui.host}/${projectPath}/-/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch.name)}`,
                     ref: branch.commit.sha,
+                    branch: branch.name,
                   })
                 }
                 styles={styles}
