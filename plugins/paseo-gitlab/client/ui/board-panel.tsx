@@ -30,6 +30,7 @@ import {
 import { AccountScope, useRpc } from "../account";
 import { useDiffTarget } from "../diff-target";
 import { openItem } from "../plugin-client";
+import { dropPlace } from "./board-drop";
 import { AvatarStack, Button, Centered, ConfirmButton, errorText, HostContext, IconButton } from "./common";
 import { ItemDetail, type Ui } from "./detail";
 import { STATUS_KEY } from "./queries";
@@ -626,7 +627,7 @@ function Column({
   onToggle: () => void;
   onOpen: (card: BoardCard) => void;
   onMove: (card: BoardCard, from: BoardColumn) => void;
-  onDrop: (payload: DragPayload, to: BoardColumn, beforeId: string | null, lastId: string | null) => void;
+  onDrop: (payload: DragPayload, to: BoardColumn, targetId: string | null, cardIds: string[]) => void;
   onRemove: () => void;
   onCreated: (created: ItemRef) => void;
   ui: Ui;
@@ -645,11 +646,10 @@ function Column({
     enabled: !collapsed,
   });
   const loaded = cards.data?.pages.flatMap((page) => page.cards) ?? [];
-  const lastId = loaded[loaded.length - 1]?.id ?? null;
   const dropRef = useRef(onDrop);
   dropRef.current = onDrop;
-  const lastRef = useRef(lastId);
-  lastRef.current = lastId;
+  const idsRef = useRef<string[]>([]);
+  idsRef.current = loaded.map((card) => card.id);
 
   useEffect(() => {
     const node = domNode(ref);
@@ -679,7 +679,7 @@ function Column({
         return;
       }
       event.preventDefault();
-      dropRef.current(JSON.parse(raw) as DragPayload, column, cardUnder(event), lastRef.current);
+      dropRef.current(JSON.parse(raw) as DragPayload, column, cardUnder(event), idsRef.current);
     };
     node.addEventListener("dragover", onOver);
     node.addEventListener("dragleave", onLeave);
@@ -1142,16 +1142,10 @@ function IssueBoard({
         }),
       `Moved #${card.iid} to ${to.title}`,
     );
-  const drop = (payload: DragPayload, to: BoardColumn, beforeId: string | null, lastId: string | null) => {
-    if (beforeId === payload.id) {
-      return;
-    }
-    if (beforeId) {
-      void moveTo(payload, payload.fromColumnId, to, { moveBeforeId: beforeId });
-    } else if (lastId && lastId !== payload.id) {
-      void moveTo(payload, payload.fromColumnId, to, { moveAfterId: lastId });
-    } else if (payload.fromColumnId !== to.id) {
-      void moveTo(payload, payload.fromColumnId, to, {});
+  const drop = (payload: DragPayload, to: BoardColumn, targetId: string | null, cardIds: string[]) => {
+    const place = dropPlace(cardIds, payload.id, targetId, payload.fromColumnId === to.id);
+    if (place) {
+      void moveTo(payload, payload.fromColumnId, to, place);
     }
   };
 

@@ -112,6 +112,39 @@ describe("editing", () => {
   });
 });
 
+describe("board", () => {
+  it("moves a card with the board's global id and the database ids of its lists and neighbours", async () => {
+    const { calls, handlers } = recordingGitLab();
+    const move = {
+      projectPath: "g/p",
+      iid: "5",
+      boardId: "gid://gitlab/Board/1",
+      fromColumnId: "gid://gitlab/List/11",
+      toColumnId: "gid://gitlab/List/12",
+    };
+    await handlers.moveBoardCard({
+      ...move,
+      moveBeforeId: "gid://gitlab/Issue/101",
+      moveAfterId: "gid://gitlab/Issue/102",
+    });
+    await handlers.moveBoardCard(move);
+    const sent = {
+      projectPath: "g/p",
+      iid: "5",
+      boardId: "gid://gitlab/Board/1",
+      fromListId: "11",
+      toListId: "12",
+    };
+    assert.deepEqual(
+      calls.map((call) => call.variables),
+      [
+        { ...sent, moveBeforeId: "101", moveAfterId: "102" },
+        { ...sent, moveBeforeId: null, moveAfterId: null },
+      ],
+    );
+  });
+});
+
 describe("parseUnifiedDiff", () => {
   it("numbers context, added and removed lines from the hunk header", () => {
     const lines = parseUnifiedDiff(

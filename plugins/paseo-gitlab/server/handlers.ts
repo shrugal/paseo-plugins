@@ -163,6 +163,10 @@ export function discussionHash(discussionId: string): string {
   return discussionId.replace(/^gid:\/\/gitlab\/Discussion\//, "");
 }
 
+function databaseId(globalId: string): string {
+  return globalId.replace(/^gid:\/\/gitlab\/[^/]+\//, "");
+}
+
 interface RawDraftNote {
   id: number;
   note: string;
@@ -919,10 +923,10 @@ export function createHandlers(deps: AuthDeps) {
           projectPath: input.projectPath,
           iid: input.iid,
           boardId: input.boardId,
-          fromListId: input.fromColumnId,
-          toListId: input.toColumnId,
-          moveBeforeId: input.moveBeforeId ?? null,
-          moveAfterId: input.moveAfterId ?? null,
+          fromListId: databaseId(input.fromColumnId),
+          toListId: databaseId(input.toColumnId),
+          moveBeforeId: input.moveBeforeId ? databaseId(input.moveBeforeId) : null,
+          moveAfterId: input.moveAfterId ? databaseId(input.moveAfterId) : null,
         },
         "move the issue",
       );

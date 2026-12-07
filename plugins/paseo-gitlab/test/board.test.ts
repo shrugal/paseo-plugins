@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { dropPlace } from "../client/ui/board-drop";
 import { boardFilterVariables, toBoardCards, toBoardColumns } from "../server/queries";
 
 const label = (title: string) => ({ title, color: "#000", textColor: "#fff" });
@@ -108,5 +109,28 @@ describe("board columns and cards", () => {
     );
     assert.equal(card.milestone, "Sprint 24");
     assert.equal(page.count, 1);
+  });
+});
+
+describe("dropping a card", () => {
+  const LIST = ["a", "b", "c", "d"];
+
+  it("places a card from another list between the card it is dropped on and the one above", () => {
+    assert.deepEqual(dropPlace(LIST, "x", "c", false), { moveBeforeId: "b", moveAfterId: "c" });
+    assert.deepEqual(dropPlace(LIST, "x", "a", false), { moveAfterId: "a" });
+    assert.deepEqual(dropPlace(LIST, "x", null, false), { moveBeforeId: "d" });
+    assert.deepEqual(dropPlace([], "x", null, false), {});
+  });
+
+  it("reorders within a list without counting the dragged card as a neighbour", () => {
+    assert.deepEqual(dropPlace(LIST, "a", "d", true), { moveBeforeId: "c", moveAfterId: "d" });
+    assert.deepEqual(dropPlace(LIST, "d", "a", true), { moveAfterId: "a" });
+    assert.deepEqual(dropPlace(LIST, "b", null, true), { moveBeforeId: "d" });
+  });
+
+  it("does nothing when the card would land where it already is", () => {
+    assert.equal(dropPlace(LIST, "b", "b", true), null);
+    assert.equal(dropPlace(LIST, "b", "c", true), null);
+    assert.equal(dropPlace(LIST, "d", null, true), null);
   });
 });
