@@ -26,9 +26,30 @@ test("claims a prompt with text and images", () => {
         data: {
           text: "See **this**",
           images: [{ id: "upload_1", fileName: "shot.png", mimeType: "image/png", path: image.path }],
+          messageId: "m1",
         },
       },
     ],
+  });
+});
+
+test("claims a text prompt without images and keeps its id for the image lookup", () => {
+  assert.deepEqual(
+    toPromptBubble({ type: "user_message", text: "hi", messageId: "m1", clientMessageId: "c1" })?.items[0]
+      ?.data,
+    { text: "hi", images: [], messageId: "m1" },
+  );
+  assert.deepEqual(
+    toPromptBubble({ type: "user_message", text: "hi", clientMessageId: "c1" })?.items[0]?.data,
+    {
+      text: "hi",
+      images: [],
+      messageId: "c1",
+    },
+  );
+  assert.deepEqual(toPromptBubble({ type: "user_message", text: "hi" })?.items[0]?.data, {
+    text: "hi",
+    images: [],
   });
 });
 

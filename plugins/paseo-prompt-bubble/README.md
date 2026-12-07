@@ -5,15 +5,16 @@ A Paseo plugin that draws your prompts with Markdown, pasted images, and annotat
 
 ## Layout
 
-| Path                  | Holds                                                                           |
-| --------------------- | ------------------------------------------------------------------------------- |
-| `index.client.tsx`    | Registers the `user_message` transformer and the `prompt-bubble` renderer       |
-| `client/transform.ts` | Decides which prompts the plugin draws                                          |
-| `client/blocks.ts`    | Splits a prompt into Markdown and `<chat-selection>`/`<browser-element>` quotes |
-| `client/bubble.tsx`   | The bubble, its code blocks and the annotation quotes                           |
-| `client/images.tsx`   | Image thumbnails and the full-size view                                         |
-| `server/images.ts`    | Reads a pasted image from Paseo's uploads folder                                |
-| `shared/contract.ts`  | The row schema and the `image.read` RPC                                         |
+| Path                      | Holds                                                                                              |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `index.client.tsx`        | Registers the `user_message` transformer and the `prompt-bubble` renderer                          |
+| `client/transform.ts`     | Decides which prompts the plugin draws                                                             |
+| `client/blocks.ts`        | Splits a prompt into Markdown and `<chat-selection>`/`<browser-element>` quotes                    |
+| `client/bubble.tsx`       | The bubble, its code blocks and the annotation quotes                                              |
+| `client/images.tsx`       | Image thumbnails and the full-size view                                                            |
+| `server/images.ts`        | Reads a pasted image from Paseo's uploads folder                                                   |
+| `server/prompt-images.ts` | Finds a prompt's images in the agent's timeline, which Paseo 0.19.2 leaves out of what plugins get |
+| `shared/contract.ts`      | The row schema and the `image.read` and `prompt.images` RPCs                                       |
 
 ## Development
 

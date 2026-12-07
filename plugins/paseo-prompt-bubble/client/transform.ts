@@ -1,14 +1,19 @@
 import type { PluginTimelineTransformResult } from "@getpaseo/plugin";
-import { PROMPT_BUBBLE_KIND, PROMPT_BUBBLE_VERSION, type PromptImage } from "../shared/contract";
+import type { PluginTimelineTransformerContribution } from "@getpaseo/plugin/client";
+import {
+  PROMPT_BUBBLE_KIND,
+  PROMPT_BUBBLE_VERSION,
+  type PromptBubbleData,
+  type PromptImage,
+} from "../shared/contract";
 
-/** A prompt as Paseo 0.19 stores it in an agent's timeline. */
-export interface UserMessageItem {
-  type: "user_message";
-  text: string;
-  messageId?: string;
-  clientMessageId?: string;
-  images?: readonly { id: string; fileName: string; mimeType: string; path: string }[];
-}
+/**
+ * A prompt as Paseo hands it to a timeline transformer. Paseo 0.19.2 passes only the text and the
+ * ids and leaves out `images`, although the daemon stores them; the bubble then looks them up by id.
+ */
+export type UserMessageItem = Parameters<
+  PluginTimelineTransformerContribution<"user_message">["transform"]
+>[0]["item"];
 
 /** Every field this bubble knows how to draw, or deliberately ignores. */
 const KNOWN_FIELDS = new Set(["type", "text", "messageId", "clientMessageId", "images"]);
@@ -28,15 +33,12 @@ export function toPromptBubble(item: UserMessageItem): PluginTimelineTransformRe
     images.push({ id: image.id, fileName: image.fileName, mimeType: image.mimeType, path: image.path });
   }
   if (!item.text.trim() && images.length === 0) return undefined;
+  const messageId = item.messageId ?? item.clientMessageId;
+  const data: PromptBubbleData = messageId
+    ? { text: item.text, images, messageId }
+    : { text: item.text, images };
   return {
-    items: [
-      {
-        type: "plugin",
-        kind: PROMPT_BUBBLE_KIND,
-        version: PROMPT_BUBBLE_VERSION,
-        data: { text: item.text, images },
-      },
-    ],
+    items: [{ type: "plugin", kind: PROMPT_BUBBLE_KIND, version: PROMPT_BUBBLE_VERSION, data }],
   };
 }
 

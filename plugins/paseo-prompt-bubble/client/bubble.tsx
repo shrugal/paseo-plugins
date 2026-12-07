@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { PromptBubbleData } from "../shared/contract";
 import { type AnnotationSegment, isLongQuote, parsePrompt, splitCodeBlocks } from "./blocks";
-import { PromptImages } from "./images";
+import { PromptImages, usePromptImages } from "./images";
 
 type Props = PluginTimelineItemProps<PromptBubbleData>;
 export type Theme = Props["theme"];
@@ -12,8 +12,9 @@ export type Theme = Props["theme"];
 const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
 
 /** A prompt, right-aligned like Paseo's own bubble, with Markdown, images and annotation quotes. */
-export function PromptBubble({ item, theme, layout, timestamp }: Props) {
-  const { text, images } = item.data;
+export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props) {
+  const { text } = item.data;
+  const images = usePromptImages(agentId, item.data);
   const segments = useMemo(() => parsePrompt(text), [text]);
   const toast = useToast();
 

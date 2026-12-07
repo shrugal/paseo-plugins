@@ -3,11 +3,43 @@ import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Image, Pressable, Text, useWindowDimensions, View } from "react-native";
-import { type PromptImage, readPromptImageRpc } from "../shared/contract";
+import {
+  type PromptBubbleData,
+  type PromptImage,
+  promptImagesRpc,
+  readPromptImageRpc,
+} from "../shared/contract";
 import type { Theme } from "./bubble";
 
 const THUMB_WIDTH = 160;
 const THUMB_HEIGHT = 120;
+
+/** How often and how long to ask again while the daemon has not stored a prompt yet. */
+const LOOKUP_INTERVAL_MS = 1000;
+const LOOKUP_ATTEMPTS = 10;
+
+const NO_IMAGES: readonly PromptImage[] = [];
+
+/**
+ * The images of a prompt. Paseo 0.19.2 leaves them out of what it passes to the plugin, so a prompt
+ * that arrives without images is looked up in the agent's timeline on the daemon.
+ */
+export function usePromptImages(agentId: string, data: PromptBubbleData): readonly PromptImage[] {
+  const lookupImages = useRpc(promptImagesRpc);
+  const messageId = data.messageId ?? "";
+  const query = useQuery({
+    queryKey: ["prompt-bubble", "prompt-images", agentId, messageId],
+    queryFn: () => lookupImages({ agentId, messageId }),
+    enabled: data.images.length === 0 && messageId !== "",
+    staleTime: Infinity,
+    gcTime: 10 * 60_000,
+    retry: 1,
+    refetchInterval: ({ state }) =>
+      state.data?.found === false && state.dataUpdateCount < LOOKUP_ATTEMPTS ? LOOKUP_INTERVAL_MS : false,
+  });
+  if (data.images.length > 0) return data.images;
+  return query.data?.images ?? NO_IMAGES;
+}
 
 /** The images pasted into a prompt, as thumbnails that open full size. */
 export function PromptImages({ images, theme }: { images: readonly PromptImage[]; theme: Theme }) {

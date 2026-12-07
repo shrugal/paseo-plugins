@@ -21,6 +21,9 @@ The plugin replaces each prompt row in the timeline with its own row. The prompt
 changed, and the agent receives the same prompt as before. A prompt that carries something the
 plugin cannot draw, such as an attachment, keeps Paseo's own bubble.
 
+Paseo 0.19.2 does not pass a prompt's images to plugins. The plugin finds them in the agent's
+timeline on the daemon, so a prompt's thumbnails can appear a moment after its text.
+
 ## Setup
 
 Requires Paseo 0.19.0 or later. There are no settings.
@@ -32,8 +35,9 @@ row.
 ## Data and limits
 
 - Images are read by the plugin's daemon code from Paseo's uploads folder, the folder where Paseo
-  stores pasted images, and sent to the app that shows the chat. The plugin reads no other files and
-  sends nothing to other services.
+  stores pasted images, and sent to the app that shows the chat. To find which images belong to a
+  prompt, it reads the agent's timeline from the daemon. The plugin reads no other files and sends
+  nothing to other services.
 - Images larger than 15 MB show a placeholder instead of a preview.
 - Paseo does not give plugins the rewind menu of its own bubble, so redrawn prompts have none.
 - Pending prompts show Paseo's bubble until the daemon has stored them.
