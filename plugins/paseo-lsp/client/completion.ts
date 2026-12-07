@@ -9,30 +9,15 @@ type ViewModule = typeof import('@codemirror/view');
 type LanguageModule = typeof import('@codemirror/language');
 type Runtime = { state: Host; view: ViewModule; language: LanguageModule; completion: typeof import('@codemirror/autocomplete') };
 
-import { moduleIds } from './metro.ts';
+import { hostModules } from './metro.ts';
 
 async function hostRuntime(view: EditorView): Promise<Runtime> {
-  const requireHost = (globalThis as typeof globalThis & { __r?: (id: number) => unknown }).__r;
-  if (!requireHost) throw new Error('Paseo\'s CodeMirror module loader is unavailable.');
-  let state: Host | undefined, hostView: ViewModule | undefined, language: LanguageModule | undefined;
-  for (const script of document.querySelectorAll<HTMLScriptElement>('script[src]')) {
-    const url = new URL(script.src, document.baseURI);
-    if (url.origin !== location.origin) continue;
-    const text = await fetch(url.href).then(response => { if (!response.ok) throw new Error('Cannot read Paseo application bundle.'); return response.text(); });
-    for (const id of moduleIds(text, 'EditorState')) {
-      const candidate = requireHost(id) as Host;
-      if (candidate?.EditorState === view.state.constructor) { state = candidate; break; }
-    }
-    for (const id of moduleIds(text, 'EditorView')) {
-      const candidate = requireHost(id) as ViewModule;
-      if (candidate?.EditorView === view.constructor) { hostView = candidate; break; }
-    }
-    for (const id of moduleIds(text, 'syntaxTree')) {
-      const candidate = requireHost(id) as LanguageModule;
-      if (typeof candidate?.syntaxTree === 'function' && candidate.indentUnit) { language = candidate; break; }
-    }
-    if (state && hostView && language) break;
-  }
+  const found = await hostModules({
+    state: { name: 'EditorState', check: candidate => (candidate as Host | undefined)?.EditorState === view.state.constructor },
+    view: { name: 'EditorView', check: candidate => (candidate as ViewModule | undefined)?.EditorView === view.constructor },
+    language: { name: 'syntaxTree', check: candidate => typeof (candidate as LanguageModule | undefined)?.syntaxTree === 'function' && !!(candidate as LanguageModule).indentUnit },
+  });
+  const state = found.state as Host | undefined, hostView = found.view as ViewModule | undefined, language = found.language as LanguageModule | undefined;
   if (!state || !hostView || !language) throw new Error('Cannot find the host CodeMirror modules.');
   const modules: Record<string, unknown> = { '@codemirror/state': state, '@codemirror/view': hostView, '@codemirror/language': language };
   const module = { exports: {} };

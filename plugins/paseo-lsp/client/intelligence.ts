@@ -1,6 +1,6 @@
 import type { EditorView } from '@codemirror/view';
 import type { PluginTheme } from '@getpaseo/plugin';
-import { appendCode } from './tooltip-code.ts';
+import { appendCode, editorHighlighter, type CodeHighlighter } from './tooltip-code.ts';
 import { appendMarkdown } from './markdown.ts';
 import { Completions } from './completion.ts';
 import { nativeEditors, editorBuffers, type Binding } from './native.ts';
@@ -110,20 +110,21 @@ export class Intelligence {
     try {
       const line = doc.lineAt(offset);
       const response = await this.api.inspect({ kind: 'hover', workspaceId: binding.pane.workspaceId, editorId: this.editorId, path: binding.path, buffers: editorBuffers(binding, siblings), position: { line: line.number - 1, character: offset - line.from } });
+      const highlighter = response.hover ? await editorHighlighter(() => binding.view.state) : undefined;
       if (this.stopped || request !== this.hoverRequest || binding.view.state.doc !== doc || siblings.some((item, index) => item.view.state.doc !== docs[index])) return;
       if (response.hover) {
         this.showTooltip('', x, y, binding);
-        this.appendBlocks(response.hover);
+        this.appendBlocks(response.hover, highlighter);
         this.positionTooltip(x, y);
       }
     } catch { /* Background mouseovers must not interrupt editing or produce repeated error toasts. */ }
   }
   // Code and plain text keep the editor font; Markdown prose uses the UI font, with code spans in the editor font.
-  private appendBlocks(blocks: TooltipBlock[]) {
+  private appendBlocks(blocks: TooltipBlock[], highlighter?: CodeHighlighter) {
     for (const block of blocks) {
       const element = document.createElement(block.language ? 'code' : 'div'); element.style.display = 'block'; element.style.marginBottom = '6px';
-      if (block.language) appendCode(element, block.text, block.language);
-      else if (block.markdown) { element.dataset.markdown = ''; appendMarkdown(element, block.text, appendCode); }
+      if (block.language) appendCode(element, block.text, block.language, highlighter);
+      else if (block.markdown) { element.dataset.markdown = ''; appendMarkdown(element, block.text, (code, text, language) => appendCode(code, text, language, highlighter)); }
       else element.textContent = block.text;
       this.tooltip.append(element);
     }
@@ -136,23 +137,24 @@ export class Intelligence {
     try {
       const line = doc.lineAt(head);
       const response = await this.api.inspect({ kind: 'signature', workspaceId: binding.pane.workspaceId, editorId: this.editorId, path: binding.path, buffers: editorBuffers(binding, siblings), position: { line: line.number - 1, character: head - line.from } });
+      const highlighter = response.signature ? await editorHighlighter(() => binding.view.state) : undefined;
       if (this.stopped || request !== this.hoverRequest || !binding.view.hasFocus || doc !== binding.view.state.doc || head !== binding.view.state.selection.main.head || siblings.some((item, index) => item.view.state.doc !== docs[index])) return;
       const coords = binding.view.coordsAtPos(head);
-      if (response.signature && coords) this.showSignature(response.signature, coords.left, coords.bottom, binding);
+      if (response.signature && coords) this.showSignature(response.signature, coords.left, coords.bottom, binding, highlighter);
     } catch { /* Unsupported or unavailable signature help must not interrupt typing. */ }
     finally { this.signaturePending = false; }
   }
-  private showSignature(signature: Signature, x: number, y: number, binding: Binding) {
+  private showSignature(signature: Signature, x: number, y: number, binding: Binding, highlighter?: CodeHighlighter) {
     this.showTooltip('', x, y, binding);
     this.tooltip.dataset.lspTooltip = 'signature';
     const label = document.createElement('code');
     if (signature.parameter) {
       const [start, end] = signature.parameter;
-      const active = document.createElement('strong'); appendCode(active, signature.label.slice(start, end), binding.path); active.dataset.activeParameter = ''; active.style.textDecoration = 'underline';
-      appendCode(label, signature.label.slice(0, start), binding.path); label.append(active); appendCode(label, signature.label.slice(end), binding.path);
-    } else appendCode(label, signature.label, binding.path);
+      const active = document.createElement('strong'); appendCode(active, signature.label.slice(start, end), binding.path, highlighter); active.dataset.activeParameter = ''; active.style.textDecoration = 'underline';
+      appendCode(label, signature.label.slice(0, start), binding.path, highlighter); label.append(active); appendCode(label, signature.label.slice(end), binding.path, highlighter);
+    } else appendCode(label, signature.label, binding.path, highlighter);
     this.tooltip.append(label);
-    if (signature.documentation) { label.style.marginBottom = '6px'; label.style.display = 'block'; this.appendBlocks(signature.documentation); }
+    if (signature.documentation) { label.style.marginBottom = '6px'; label.style.display = 'block'; this.appendBlocks(signature.documentation, highlighter); }
     if (signature.count > 1) { const overload = document.createElement('div'); overload.textContent = `Overload ${signature.index + 1} of ${signature.count}`; this.tooltip.append(overload); }
     this.positionTooltip(x, y);
   }
