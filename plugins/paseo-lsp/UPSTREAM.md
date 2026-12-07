@@ -12,11 +12,24 @@ See [OVERVIEW.md](OVERVIEW.md) for what the plugin does and how to configure it,
 
 ## Changes in this copy
 
-- The tests find the language servers through Node's module resolution, so they also pass when npm hoists them to
-  a workspace root. It is written in upstream's style, in one commit, so it can go back upstream as a pull request.
+These are written in upstream's style, one commit each, so they can go back upstream as pull requests:
 
-Everything else, including the formatting, `package.json`, `package-lock.json` and `tsconfig.json`, is upstream's.
-In this repository's npm workspaces the root `package-lock.json` is the one that counts.
+- The tests find the language servers through Node's module resolution, so they also pass when npm hoists them to
+  a workspace root.
+- A server entry takes a `settings` object, which answers `workspace/configuration` and is pushed with
+  `workspace/didChangeConfiguration`.
+- Hover and signature documentation is rendered as Markdown. This adds the `mdast-util-from-markdown` dependency.
+- Tooltip code uses the editor's own parsers and highlight style, found through the same bundle lookup as completion.
+- Ctrl/Cmd+hover underlines a symbol whose definition resolves.
+
+These stay in this copy:
+
+- The plugin is built against the Paseo 0.19 SDK and requires Paseo 0.19.0 or later, for APIs such as `copyText`.
+  `package.json` pins `@getpaseo/plugin` and `@getpaseo/client` at 0.19.3.
+
+Everything else, including the formatting and `tsconfig.json`, is upstream's. The plugin's own
+`package-lock.json` is kept in step with `package.json`, because installs from Git run `npm ci` in the plugin
+folder; in this repository's npm workspaces the root `package-lock.json` is the one that counts.
 
 ## Install from this repository
 
