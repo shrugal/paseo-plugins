@@ -1,6 +1,7 @@
 import type { EditorView } from '@codemirror/view';
 import type { IntelligenceColors } from './intelligence.ts';
 import { renameChanges, renameInput, renameReview } from './rename.ts';
+import { symbolPicker, type PickerOptions } from './symbol-picker.ts';
 import { setRenamePreview } from './rename-preview.ts';
 import type { EditorApi, Target } from '../shared/contracts.ts';
 import { setResults, clearResults, getHistory, setHistory, appendHistory } from './results.ts';
@@ -53,7 +54,7 @@ export class NativeNavigation {
   private busy = false;
   private pending = new Set<() => void>();
   private sidePress?: number;
-  constructor(private api: EditorApi, readonly hostId: string, private openResults: (workspaceId: string) => void, private notify: (message: string, error?: boolean) => void, private openDiff: (workspaceId: string) => void = () => {}) {
+  constructor(private api: EditorApi, readonly hostId: string, private openResults: (workspaceId: string) => void, public notify: (message: string, error?: boolean) => void, private openDiff: (workspaceId: string) => void = () => {}) {
     document.addEventListener('keydown', this.key, true);
     document.addEventListener('mousedown', this.mouse, true);
     document.addEventListener('mouseup', this.mouseUp, true);
@@ -139,6 +140,21 @@ export class NativeNavigation {
     this.busy = true;
     try { await this.jump(source, target); }
     catch (error) { if (!this.stopped) this.notify(error instanceof Error ? error.message : String(error), true); }
+    finally { this.busy = false; }
+  }
+  // The symbol dialog. The picked symbol opens like a definition from `source`, or from any visible editor of the
+  // workspace; with no editor open, `openFile` opens it.
+  async goToSymbol(workspaceId: string, source: Binding | undefined, options: PickerOptions, openFile?: (target: Target) => void) {
+    if (this.stopped || this.busy) return;
+    this.busy = true;
+    try {
+      const picker = symbolPicker(options, this.colors); this.pending.add(picker.cancel);
+      let target: Target | null;
+      try { target = await picker.result; } finally { this.pending.delete(picker.cancel); }
+      if (!target || this.stopped) return;
+      const from = source?.element.isConnected ? source : nativeEditors(this.hostId, workspaceId).find(binding => binding.element.getClientRects().length > 0);
+      if (from) await this.jump(from, target); else openFile?.(target);
+    } catch (error) { if (!this.stopped) this.notify(error instanceof Error ? error.message : String(error), true); }
     finally { this.busy = false; }
   }
   private location(binding: Binding): Target {

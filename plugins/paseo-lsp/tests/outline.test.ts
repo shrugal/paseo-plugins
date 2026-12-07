@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { focusedFile, outlineRows, rowOf, samePath, symbolAt, symbolKind } from '../client/outline.ts';
+import { fileItems, fuzzyMatch, workspaceItems } from '../client/symbol-match.ts';
 import type { OutlineSymbol } from '../shared/contracts.ts';
 
 const range = (start: number, end: number) => ({ start: { line: start, character: 0 }, end: { line: end, character: 80 } });
@@ -42,4 +43,19 @@ test('layout tabs and editors name the same file', () => {
   assert.equal(focusedFile(state), 'src/a.ts');
   assert.equal(focusedFile({ ...state, focusedTabId: 'a' }), null);
   assert.deepEqual([symbolKind(5).label, symbolKind(12).callable, symbolKind(99).label], ['class', true, 'symbol']);
+});
+
+test('the symbol filter matches letters in order and prefers runs and word starts', () => {
+  assert.deepEqual(fuzzyMatch('wave', 'waveHand')?.marks, [0, 1, 2, 3]);
+  assert.deepEqual(fuzzyMatch('wh', 'waveHand')?.marks, [0, 4]);
+  assert.equal(fuzzyMatch('xyz', 'waveHand'), null);
+  assert.ok(fuzzyMatch('gre', 'greet')!.score > fuzzyMatch('gre', 'regreet')!.score);
+  assert.ok(fuzzyMatch('gt', 'get_token')!.score > fuzzyMatch('gt', 'agent')!.score);
+  const all = fileItems(symbols, 'a.ts', '');
+  assert.deepEqual(all.map(item => [item.name, item.depth, item.container]), [['Greeter', 0, undefined], ['greet', 1, undefined], ['wave', 1, undefined], ['hand', 2, undefined], ['greet', 0, undefined], ['Other', 0, undefined], ['greet', 1, undefined]]);
+  // Filtered items keep source order, drop their depth and name their parent.
+  assert.deepEqual(fileItems(symbols, 'a.ts', 'gr').map(item => [item.name, item.depth, item.container]), [['Greeter', 0, undefined], ['greet', 0, 'Greeter'], ['greet', 0, undefined], ['greet', 0, 'Other']]);
+  assert.deepEqual(fileItems(symbols, 'a.ts', 'hand')[0].target, { path: 'a.ts', range: symbols[3].selection });
+  const [match] = workspaceItems([{ name: 'greet', kind: 12, container: 'Greeter', path: 'src/a.ts', range: range(1, 1) }], 'grt');
+  assert.deepEqual([match.path, match.container, match.marks], ['src/a.ts', 'Greeter', [0, 1, 4]]);
 });
