@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Platform } from 'react-native';
 import { useRpc, type PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { useToast } from '@getpaseo/plugin/client/react-native';
-import { lookup, release, inspect, rename, symbols, workspaceSymbols } from '../shared/contracts.ts';
+import { lookup, release, inspect, rename, symbols, workspaceSymbols, type EditorApi } from '../shared/contracts.ts';
 import { Intelligence } from './intelligence.ts';
 import { NativeNavigation } from './native.ts';
 import { useKindFilterSync } from './kind-filter.ts';
@@ -14,12 +14,12 @@ const changed = () => { for (const listener of listeners) listener(); };
 // The outline and the symbol dialog reach the web editor adapter of their host through these.
 export function getAdapter(hostId: string) { return adapters.get(hostId); }
 export function subscribeAdapters(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
-export function NativeInstaller({ host, theme, openResults, openDiff }: PluginSidebarItemProps & { openResults(workspaceId: string): void; openDiff(workspaceId: string): void }) {
+export function NativeInstaller({ host, theme, openResults, openDiff, watchLoading }: PluginSidebarItemProps & { openResults(workspaceId: string): void; openDiff(workspaceId: string): void; watchLoading: EditorApi['watchLoading'] }) {
   const toast = useToast();
   useKindFilterSync(host.id);
   const notify = useMemo(() => (message: string, error = false) => { if (error) toast.error(message); else toast.show(message); }, [toast]);
   const find = useRpc(lookup), close = useRpc(release), analyze = useRpc(inspect), changeName = useRpc(rename), outline = useRpc(symbols), search = useRpc(workspaceSymbols);
-  const api = useMemo(() => ({ lookup: find, release: close, inspect: analyze, rename: changeName, symbols: outline, workspaceSymbols: search }), [find, close, analyze, changeName, outline, search]);
+  const api = useMemo(() => ({ lookup: find, release: close, inspect: analyze, rename: changeName, symbols: outline, workspaceSymbols: search, watchLoading }), [find, close, analyze, changeName, outline, search, watchLoading]);
   const current = useRef<{ navigation: NativeNavigation; intelligence: Intelligence } | null>(null);
   useEffect(() => {
     if (Platform.OS !== 'web') return;

@@ -82,6 +82,10 @@ export class Intelligence {
     if (bindings.length) this.workspaces.add(workspaceId);
     return this.api.workspaceSymbols({ workspaceId, editorId: this.editorId, query, buffers: bindings.length ? editorBuffers(bindings[0], bindings) : [] });
   }
+  // The servers that workspace searches use and that are still loading, until the returned function stops it.
+  watchLoading(workspaceId: string, onChange: (loading: string[]) => void) {
+    return this.api.watchLoading?.({ workspaceId, editorId: this.editorId }, onChange) ?? (() => {});
+  }
   private hide() { this.hoverRequest++; clearTimeout(this.hoverTimer); this.tooltip.style.display = 'none'; }
   private key = (event: KeyboardEvent) => {
     this.hide();

@@ -10,6 +10,7 @@ import { outlineSymbols, workspaceMatches, rankMatches } from '../server/symbols
 import { nameRange } from '../client/symbol-match.ts';
 import { positionOffset } from '../shared/contracts.ts';
 
+const until = async (done: () => boolean, ms = 20_000) => { for (const end = Date.now() + ms; !done(); await new Promise(resolve => setTimeout(resolve, 50))) if (Date.now() > end) throw new Error('Timed out'); };
 const at = (line: number, character: number, endLine = line, endCharacter = character + 1) => ({ start: { line, character }, end: { line: endLine, character: endCharacter } });
 async function workspace(files: Record<string, string>, servers: unknown) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'paseo-symbols-')));
@@ -84,6 +85,31 @@ test('workspace search merges every server and reports slow or unavailable ones'
   } finally { await languages.dispose(); await cleanup(); }
 });
 
+test('servers load while they report progress, and quiet ones for their first seconds', { timeout: 30_000 }, async () => {
+  const server = fileURLToPath(new URL('./recording-server.mjs', import.meta.url));
+  const { root, cleanup } = await workspace({}, {});
+  await writeFile(join(root, '.paseo/lsp.json'), JSON.stringify({ servers: {
+    indexing: { command: process.execPath, args: [server, join(root, 'indexing.trace')], languages: { py: 'python' }, initializationOptions: { root: pathToFileURL(root).href, symbols: [], progress: 1000 } },
+    quiet: { command: process.execPath, args: [server, join(root, 'quiet.trace')], languages: { go: 'go' }, initializationOptions: { root: pathToFileURL(root).href, symbols: [] } },
+  } }));
+  const languages = new Languages(), controller = new AbortController(), start = Date.now();
+  const states: { at: number; loading: string[] }[] = [];
+  try {
+    await languages.watchLoading(root, 'editor', loading => states.push({ at: Date.now() - start, loading }), controller.signal);
+    await languages.watchLoading(root, 'other', loading => assert.deepEqual(loading, []), controller.signal);
+    // The search starts both servers; an empty answer from a loading server carries no note.
+    const result = await languages.workspaceSymbols(root, 'editor', 'greet', []);
+    assert.deepEqual(result.notes, []);
+    await until(() => states.length > 1 && !states.at(-1)!.loading.length).catch(() => { throw new Error(`Still loading: ${JSON.stringify(states)}`); });
+    // The servers start one after the other, then the one that reports progress finishes first.
+    assert.deepEqual(states.at(0)!.loading, []);
+    const [both, quiet, done] = states.slice(-3);
+    assert.deepEqual([both.loading, quiet.loading, done.loading], [['indexing', 'quiet'], ['quiet'], []]);
+    // Progress ends the load of the server that reports it; the quiet one gets five seconds.
+    assert.ok(quiet.at < 4000 && done.at >= 4900, JSON.stringify(states));
+  } finally { controller.abort(); await languages.dispose(); await cleanup(); }
+});
+
 test('typescript-language-server lists file symbols and searches the workspace once a file is open', { timeout: 60_000 }, async () => {
   const config = { languages: { ts: 'typescript' }, initializationOptions: { tsserver: { useSyntaxServer: 'never' } }, command: process.execPath, args: [createRequire(import.meta.url).resolve('typescript-language-server/lib/cli.mjs'), '--stdio'] };
   const source = 'export class Greeter {\n  greeting = "hi";\n  greet(name: string) { return name; }\n}\nexport function greet(name: string) { return name; }\n';
@@ -109,13 +135,16 @@ test('basedpyright searches files that no editor has open', { timeout: 60_000 },
   const { root, cleanup } = await workspace({ 'symbol.py': 'def greet(name: str) -> str:\n    return name\n', 'other.py': 'class Farewell:\n    def wave(self, hand: str) -> None: ...\n' }, { python: config });
   const languages = new Languages();
   try {
-    // A server that starts for the search reads the workspace in the background, so the first answer can be empty.
-    let result = await languages.workspaceSymbols(root, 'search', 'wave', []);
-    for (let attempt = 0; !result.matches.length && attempt < 20; attempt++) {
-      assert.match(result.notes.join('\n'), /just started/);
-      await new Promise(resolve => setTimeout(resolve, 500));
-      result = await languages.workspaceSymbols(root, 'search', 'wave', []);
-    }
+    // A server that starts for the search reads the workspace in the background, so the first answer can be empty;
+    // once it no longer counts as loading, a search finds the symbol.
+    const controller = new AbortController();
+    let loading: string[] = [];
+    await languages.watchLoading(root, 'search', names => { loading = names; }, controller.signal);
+    await languages.workspaceSymbols(root, 'search', 'wave', []);
+    assert.deepEqual(loading, ['python']);
+    await until(() => !loading.length);
+    controller.abort();
+    const result = await languages.workspaceSymbols(root, 'search', 'wave', []);
     assert.deepEqual(result.matches, [{ name: 'wave', kind: 6, container: 'Farewell', path: 'other.py', range: at(1, 8, 1, 12) }]);
     const outline = await languages.symbols(root, 'search', 'other.py', [{ path: 'other.py', text: 'class Farewell:\n    def wave(self, hand: str) -> None: ...\n' }]);
     assert.deepEqual(outline.symbols.map(symbol => [symbol.name, symbol.depth]), [['Farewell', 0], ['wave', 1], ['hand', 2]]);

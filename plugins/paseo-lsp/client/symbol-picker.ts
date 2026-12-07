@@ -10,6 +10,9 @@ export type PickerOptions = {
   search(query: string): Promise<{ items: PickerItem[]; note?: string }>;
   // Wait this long after the last key before searching.
   debounce?: number;
+  // Reports the language servers that are still loading until the returned function stops it. The dialog shows a
+  // spinner while any load and searches again each time one finishes.
+  watch?(onChange: (loading: string[]) => void): () => void;
 };
 
 const LIMIT = 1000;
@@ -36,6 +39,10 @@ export function symbolPicker(options: PickerOptions, filter: KindFilter, colors?
     dialog[data-lsp-rename] [data-kinds] button[aria-pressed=false] { border-color:transparent; background:none; opacity:.55; text-decoration:line-through; }
     dialog[data-lsp-rename] [data-kinds] button span { margin-left:5px; opacity:.65; }
     dialog[data-lsp-rename] [data-kinds] button[data-all] { border-color:transparent; background:none; color:var(--accent); }
+    dialog[data-lsp-rename] [data-loading] { position:absolute; top:28px; right:24px; width:14px; height:14px; box-sizing:border-box; border:2px solid color-mix(in srgb,var(--foreground) 20%,transparent); border-top-color:var(--accent); border-radius:50%; animation:lsp-spin .8s linear infinite; }
+    dialog[data-lsp-rename] [data-loading][hidden] { display:none; }
+    @keyframes lsp-spin { to { transform:rotate(1turn); } }
+    @media (prefers-reduced-motion: reduce) { dialog[data-lsp-rename] [data-loading] { animation-duration:3s; } }
   `;
   const title = document.createElement('h2'); title.textContent = options.title; title.style.marginBottom = '12px';
   const input = document.createElement('input'); input.type = 'search'; input.placeholder = 'Symbol name'; input.spellcheck = false; input.autocomplete = 'off';
@@ -44,13 +51,14 @@ export function symbolPicker(options: PickerOptions, filter: KindFilter, colors?
   input.setAttribute('aria-controls', list.id);
   const status = document.createElement('div'); status.dataset.status = ''; status.setAttribute('aria-live', 'polite');
   const kinds = document.createElement('div'); kinds.dataset.kinds = ''; kinds.setAttribute('role', 'group'); kinds.setAttribute('aria-label', 'Filter by kind');
-  dialog.append(style, title, input, kinds, status, list); document.body.append(dialog);
+  const spinner = document.createElement('div'); spinner.dataset.loading = ''; spinner.setAttribute('role', 'status'); spinner.hidden = true;
+  dialog.append(style, title, spinner, input, kinds, status, list); document.body.append(dialog);
 
   let answer: { items: PickerItem[]; note?: string } | undefined, items: PickerItem[] = [], active = 0, request = 0, finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined, hold: ReturnType<typeof setTimeout> | undefined, held = false;
   let finish!: (value: SymbolTarget | null) => void;
   const result = new Promise<SymbolTarget | null>(resolve => {
-    finish = value => { if (finished) return; finished = true; clearTimeout(timer); clearTimeout(hold); stop(); dialog.close(); dialog.remove(); resolve(value); };
+    finish = value => { if (finished) return; finished = true; clearTimeout(timer); clearTimeout(hold); stop(); unwatch(); dialog.close(); dialog.remove(); resolve(value); };
   });
   // The filter can change while the dialog is open, when the stored one loads.
   const stop = filter.subscribe(() => { if (answer) render(); });
@@ -123,6 +131,15 @@ export function symbolPicker(options: PickerOptions, filter: KindFilter, colors?
     );
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, options.debounce ?? 0); });
+  let loading: string[] = [];
+  const unwatch = options.watch?.(next => {
+    if (finished) return;
+    const done = loading.some(name => !next.includes(name));
+    loading = next; spinner.hidden = !next.length;
+    const names = next.join(', ');
+    spinner.title = `Loading ${names}`; spinner.setAttribute('aria-label', next.length ? `Language servers loading: ${names}` : '');
+    if (done) { clearTimeout(timer); search(); }
+  }) ?? (() => {});
   input.addEventListener('keydown', (event: KeyboardEvent) => {
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : event.key === 'PageDown' ? 10 : event.key === 'PageUp' ? -10 : 0;
     if (step) { event.preventDefault(); select(active + step); return; }

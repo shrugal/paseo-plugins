@@ -1,4 +1,4 @@
-import { defineRpc, type RpcInput, type RpcOutput } from '@getpaseo/plugin';
+import { defineRpc, defineSubscription, type RpcInput, type RpcOutput, type SubscriptionInput } from '@getpaseo/plugin';
 import { z } from 'zod';
 
 export const MAX_BYTES = 2 * 1024 * 1024;
@@ -37,6 +37,8 @@ export const symbolMatch = z.object({ name: z.string().max(1000), kind: symbolKi
 export type SymbolMatch = z.output<typeof symbolMatch>;
 export const workspaceSymbols = defineRpc({ name: 'editor.workspace-symbols', input: workspace.extend({ editorId: z.string().min(1).max(100), query: z.string().min(1).max(500), buffers: z.array(buffer).max(30) }), output: z.object({ matches: z.array(symbolMatch).max(200), omitted: z.number().int().min(0), notes: z.array(z.string().max(2000)).max(32) }) });
 export type WorkspaceSymbolsResult = RpcOutput<typeof workspaceSymbols>;
+// The servers of a workspace that are still loading for one editor, sent at once and after each change.
+export const workspaceLoading = defineSubscription({ name: 'editor.workspace-loading', input: workspace.extend({ editorId: z.string().min(1).max(100) }), event: z.object({ loading: z.array(z.string().max(200)).max(32) }) });
 export type EditorApi = {
   rename(input: RpcInput<typeof rename>): Promise<RenameResult>;
   inspect(input: RpcInput<typeof inspect>): Promise<Inspection>;
@@ -44,6 +46,8 @@ export type EditorApi = {
   release(input: RpcInput<typeof release>): Promise<RpcOutput<typeof release>>;
   symbols(input: RpcInput<typeof symbols>): Promise<SymbolsResult>;
   workspaceSymbols(input: RpcInput<typeof workspaceSymbols>): Promise<WorkspaceSymbolsResult>;
+  // Calls `onChange` with the loading servers until the returned function stops it. Optional for test harnesses.
+  watchLoading?(input: SubscriptionInput<typeof workspaceLoading>, onChange: (loading: string[]) => void): () => void;
 };
 export function positionOffset(text: string, position: z.output<typeof point>) {
   const lines = text.split('\n');

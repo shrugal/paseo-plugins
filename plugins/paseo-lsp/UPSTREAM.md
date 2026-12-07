@@ -30,7 +30,8 @@ These stay in this copy:
 - An Outline tab in the Explorer that follows the focused file through Paseo's workspace layout API, with buttons to
   sort by name, filter by kind and fold to a level.
 - Go to symbol in file (Mod+Shift+O) and in the workspace (Mod+Alt+O), as Paseo 0.20 actions with keys users can
-  change, sharing the outline's kind filter, which each device keeps in plugin settings.
+  change, sharing the outline's kind filter, which each device keeps in plugin settings. The workspace dialog shows a
+  spinner while language servers load and searches again as each one finishes.
 - Default servers in the plugin settings, combined with each workspace's `.paseo/lsp.json`, and a settings screen
   that edits them, copies them as JSON and imports JSON. Upstream removed its settings screen on purpose, so these
   are not meant to go back.

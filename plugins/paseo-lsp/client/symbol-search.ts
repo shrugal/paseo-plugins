@@ -34,6 +34,7 @@ export async function goToWorkspaceSymbol(command: PluginWorkspaceCommandContext
   if (!adapter) return;
   await adapter.navigation.goToSymbol(command.workspace.id, source, {
     title: 'Go to symbol in workspace', debounce: 200,
+    watch: onChange => adapter.intelligence.watchLoading(command.workspace.id, onChange),
     async search(query) {
       if (!query.trim()) return { items: [], note: 'Type a name to search the symbols of every language server in this workspace.' };
       const result = await adapter.intelligence.workspaceSymbols(command.workspace.id, query.trim());

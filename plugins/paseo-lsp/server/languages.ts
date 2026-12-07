@@ -76,12 +76,13 @@ export async function targets(root: string, value: unknown) {
   return { targets: results, omitted };
 }
 
+// A server that reports no work-done progress gets this long after it starts to read the workspace.
+const QUIET_START = 5000;
 class Session {
   child: ChildProcessWithoutNullStreams;
   connection: ReturnType<typeof createMessageConnection>;
   ready: Promise<z.output<typeof initialization>['capabilities']>;
   lastUsed = Date.now();
-  readonly started = Date.now();
   private diagnostics = new Map<string, { version?: number; items: Inspection["diagnostics"] }>();
   private documents = new Map<string, { text: string; version: number }>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -89,9 +90,23 @@ class Session {
   private reject!: (error: Error) => void;
   private closing?: Promise<void>;
   private stderr = '';
+  private initializing = true;
+  private reported = false;
+  private quietOver = false;
+  private tasks = new Map<string | number, ReturnType<typeof setTimeout>>();
+  private quiet: ReturnType<typeof setTimeout>;
+  private changed: () => void;
   readonly root: string;
-  constructor(workspaceRoot: string, config: ScopedServer) {
+  readonly name: string;
+  // Loading while it initializes and while it reports work-done progress, such as indexing; before it reports any, also
+  // for its first QUIET_START milliseconds. `changed` runs when that may have changed.
+  get loading() { return !this.closing && (this.initializing || this.tasks.size > 0 || (!this.reported && !this.quietOver)); }
+  constructor(workspaceRoot: string, config: ScopedServer, changed: () => void = () => {}) {
+    this.changed = changed;
     this.root = workspaceRoot;
+    this.name = config.name;
+    // A flag rather than a clock check, since a timer can fire a millisecond early.
+    this.quiet = setTimeout(() => { this.quietOver = true; changed(); }, QUIET_START); this.quiet.unref?.();
     const root = config.root;
     this.child = spawn(config.command, config.args, { cwd: root, stdio: 'pipe', shell: false, detached: process.platform !== 'win32' });
     this.connection = createMessageConnection(new StreamMessageReader(this.child.stdout), new StreamMessageWriter(this.child.stdin));
@@ -103,6 +118,18 @@ class Session {
     this.child.once('exit', (code, signal) => fail(`Language server exited (${code ?? signal}).`));
     this.connection.onClose(() => fail('Language server connection closed.'));
     this.connection.onError(([error]) => fail(error.message));
+    // A task that never ends stops counting after two minutes.
+    this.connection.onUnhandledProgress(({ token, value }) => {
+      const kind = (value as { kind?: unknown } | undefined)?.kind;
+      if (kind !== 'begin' && kind !== 'end') return;
+      clearTimeout(this.tasks.get(token)); this.tasks.delete(token);
+      if (kind === 'begin') {
+        this.reported = true;
+        const timer = setTimeout(() => { this.tasks.delete(token); changed(); }, 120_000); timer.unref?.();
+        this.tasks.set(token, timer);
+      }
+      changed();
+    });
     this.connection.onNotification('textDocument/publishDiagnostics', (params: unknown) => {
       const report = z.object({ uri: z.string(), version: z.number().int().optional(), diagnostics: z.array(diagnostic).max(1000) }).safeParse(params);
       if (report.success && this.documents.has(report.data.uri)) this.diagnostics.set(report.data.uri, { version: report.data.version, items: report.data.diagnostics });
@@ -130,7 +157,8 @@ class Session {
       if (config.settings) await connection.sendNotification('workspace/didChangeConfiguration', { settings: configurationSection(config.settings) });
       return response.capabilities;
     })();
-    void this.ready.catch(() => {});
+    const initialized = () => { this.initializing = false; changed(); };
+    void this.ready.then(initialized, initialized);
   }
   query(files: { absolute: string; text: string; languageId: string }[], absolute: string, position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename' | 'symbols' | 'workspaceSymbols', timeoutMs: number, newName?: string, search?: string) {
     const work = this.queue.catch(() => {}).then(async () => {
@@ -211,6 +239,8 @@ class Session {
   }
   dispose() {
     return this.closing ??= (async () => {
+      clearTimeout(this.quiet); for (const timer of this.tasks.values()) clearTimeout(timer); this.tasks.clear();
+      this.changed();
       this.reject(new Error('Editor language session stopped.'));
       this.connection.dispose();
       const pid = this.child.pid;
@@ -234,6 +264,8 @@ export class Languages {
   private defaults: () => Promise<Record<string, Profile>>;
   constructor(defaults: () => Promise<Record<string, Profile>> = async () => ({})) { this.defaults = defaults; }
   private sessions = new Map<string, Session>();
+  private watchers = new Set<() => void>();
+  private changed = () => { for (const watcher of this.watchers) watcher(); };
   private stopped = false;
   private configs = new Map<string, string>();
   private sweep = setInterval(() => {
@@ -276,7 +308,6 @@ export class Languages {
         if (result.unsupported) return { ...result, note: `"${config.name}" does not search the workspace.` };
         if (result.failed && !files.length) return { ...result, note: `"${config.name}" searches only once one of its files is open.` };
         if (result.note) return { ...result, note: `"${config.name}": ${result.note.split('\n')[0].slice(0, 300)}` };
-        if (!result.matches.length && Date.now() - session.started < 5000) return { ...result, note: `"${config.name}" just started and may not have read the workspace yet. Search again in a moment.` };
         return result;
       } catch (error) { return { matches: [], omitted: 0, note: `"${config.name}": ${(error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 300)}` }; }
       finally { clearTimeout(timer); }
@@ -303,7 +334,7 @@ export class Languages {
     let session = this.sessions.get(key);
     if (!session) {
       if (this.sessions.size >= 16) throw new Error('Too many editor language sessions. Close another editor and retry.');
-      session = new Session(root, config); this.sessions.set(key, session);
+      session = new Session(root, config, this.changed); this.sessions.set(key, session); this.changed();
     }
     return { key, session };
   }
@@ -350,5 +381,20 @@ export class Languages {
     }
     await Promise.all(closing);
   }
-  async dispose() { this.stopped = true; this.configs.clear(); clearInterval(this.sweep); const sessions = [...this.sessions.values()]; this.sessions.clear(); await Promise.all(sessions.map(session => session.dispose())); }
+  // Reports the names of the servers that are still loading for one editor of a workspace, at once and after each
+  // change, until `signal` aborts. A search starts the servers it needs, so they join the list as they start.
+  async watchLoading(root: string, editorId: string, report: (loading: string[]) => void, signal: AbortSignal) {
+    root = await realpath(root);
+    if (signal.aborted || this.stopped) return;
+    let last: string | undefined;
+    const send = () => {
+      const loading = [...this.sessions].filter(([key, session]) => { const [sessionRoot, sessionEditor] = JSON.parse(key); return sessionRoot === root && sessionEditor === editorId && session.loading; }).map(([, session]) => session.name).sort();
+      const text = JSON.stringify(loading);
+      if (text !== last) { last = text; report(loading); }
+    };
+    this.watchers.add(send);
+    signal.addEventListener('abort', () => this.watchers.delete(send), { once: true });
+    send();
+  }
+  async dispose() { this.stopped = true; this.watchers.clear(); this.configs.clear(); clearInterval(this.sweep); const sessions = [...this.sessions.values()]; this.sessions.clear(); await Promise.all(sessions.map(session => session.dispose())); }
 }

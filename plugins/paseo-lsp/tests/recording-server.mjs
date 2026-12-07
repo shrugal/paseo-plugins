@@ -13,6 +13,11 @@ connection.onRequest('initialize', params => {
 // Ask for the sections a test lists, as servers that pull settings do, and record pushed settings.
 let configured = Promise.resolve();
 connection.onNotification('initialized', () => {
+  // Report indexing as work-done progress for `progress` milliseconds, as intelephense does.
+  if (options?.progress) void connection.sendRequest('window/workDoneProgress/create', { token: 'index' }).then(() => {
+    void connection.sendNotification('$/progress', { token: 'index', value: { kind: 'begin', title: 'Indexing' } });
+    setTimeout(() => void connection.sendNotification('$/progress', { token: 'index', value: { kind: 'end' } }), options.progress);
+  });
   if (options?.configuration) configured = connection.sendRequest('workspace/configuration', { items: options.configuration }).then(result => record({ event: 'configuration', result }));
 });
 connection.onNotification('workspace/didChangeConfiguration', params => record({ event: 'didChangeConfiguration', params }));
