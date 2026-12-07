@@ -128,3 +128,48 @@ test('server settings are pulled through workspace/configuration and pushed afte
     assert.deepEqual(restarted[1].result, [null, null, null]);
   } finally { await languages.dispose(); await f.cleanup(); }
 });
+
+test('default servers combine with .paseo/lsp.json by name, scope and extension', async () => {
+  const f = await fixture();
+  const names = async (defaults: Record<string, unknown>) => (await readConfig(f.root, defaults as never)).map(server => `${server.name}:${server.command}`).sort();
+  const python = { ...base, path: '.', args: [] };
+  try {
+    // Without a workspace file, the defaults apply; without either, the error names both places.
+    assert.deepEqual(await names({ python }), [`python:${process.execPath}`]);
+    await assert.rejects(readConfig(f.root, {}), /Missing \.paseo\/lsp\.json.*Settings/);
+    // A workspace entry replaces the default of the same name, and null turns it off.
+    await f.save({ python: { ...base, command: 'workspace-python' } });
+    assert.deepEqual(await names({ python }), ['python:workspace-python']);
+    await f.save({ python: null, ts: { ...base, languages: { ts: 'typescript' } } });
+    assert.deepEqual(await names({ python }), [`ts:${process.execPath}`]);
+    // A workspace server for the same extensions at the same scope wins over a differently named default.
+    await f.save({ ty: { ...base, command: 'ty' } });
+    assert.deepEqual(await names({ python }), ['ty:ty']);
+    // A deeper default still applies under a workspace root server; a default whose path is missing here is skipped.
+    assert.deepEqual(await names({ backend: { ...python, path: 'backend' }, missing: { ...python, path: 'frontend' }, file: { ...python, path: 'main.py' } }), [`backend:${process.execPath}`, 'ty:ty']);
+    // Broken defaults still fail loudly.
+    await assert.rejects(readConfig(f.root, { outside: { ...python, path: '../' } }), /Invalid default server: .*inside/);
+    await assert.rejects(readConfig(f.root, { a: { ...python, languages: { rs: 'rust' } }, b: { ...python, languages: { rs: 'rust' } } }), /Invalid default servers: .*overlap/);
+    await f.save({ python: { ...base, typo: true } });
+    await assert.rejects(readConfig(f.root, { python }), /Invalid \.paseo\/lsp\.json/);
+  } finally { await f.cleanup(); }
+});
+
+test('sessions use default servers and restart when the defaults change', async () => {
+  const f = await fixture();
+  const trace = join(f.root, 'trace');
+  let defaults: Record<string, unknown> = { python: { ...base, path: '.', args: [fileURLToPath(new URL('./recording-server.mjs', import.meta.url)), trace] } };
+  const languages = new Languages(async () => defaults as never);
+  const lookup = () => languages.lookup(f.root, 'editor', 'main.py', [{ path: 'main.py', text: 'x = 1\n' }], { line: 0, character: 0 }, 'definition');
+  const starts = async () => (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line)).filter(e => e.event === 'initialize').length;
+  try {
+    assert.equal((await lookup()).targets[0].path, 'main.py');
+    await lookup();
+    assert.equal(await starts(), 1);
+    defaults = { python: { ...(defaults.python as object), initializationOptions: { changed: true } } };
+    await lookup();
+    assert.equal(await starts(), 2);
+    defaults = {};
+    await assert.rejects(lookup(), /Missing/);
+  } finally { await languages.dispose(); await f.cleanup(); }
+});

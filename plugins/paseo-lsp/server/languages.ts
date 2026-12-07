@@ -5,7 +5,7 @@ import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timer
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, ResponseError, ErrorCodes } from 'vscode-jsonrpc/node';
 import { z } from 'zod';
 import { buffer, point, range, type Target, positionOffset, diagnostic, type Inspection, type RenameResult } from '../shared/contracts.ts';
-import { readConfig, selectServer, CONFIG_FILE, type ScopedServer } from './config.ts';
+import { readConfig, selectServer, CONFIG_FILE, type Profile, type ScopedServer } from './config.ts';
 import { extname } from 'node:path';
 import { hoverContent, signatureInfo } from './details.ts';
 import { contained, checkedText } from './files.ts';
@@ -215,6 +215,9 @@ class Session {
 }
 
 export class Languages {
+  // Default servers from the plugin's settings; .paseo/lsp.json replaces them by name.
+  private defaults: () => Promise<Record<string, Profile>>;
+  constructor(defaults: () => Promise<Record<string, Profile>> = async () => ({})) { this.defaults = defaults; }
   private sessions = new Map<string, Session>();
   private stopped = false;
   private configs = new Map<string, string>();
@@ -234,12 +237,12 @@ export class Languages {
     if (this.stopped) throw new Error('Editor plugin stopped.');
     root = await realpath(root);
     let servers: ScopedServer[];
-    try { servers = await readConfig(root); }
+    try { servers = await readConfig(root, await this.defaults()); }
     catch (error) { await this.reconcile(root, []); throw error; }
     await this.reconcile(root, servers);
     const file = await contained(root, path);
     const config = selectServer(servers, file.path);
-    if (!config) throw new Error(`No LSP covers "${file.path}". Configure it in ${CONFIG_FILE}.`);
+    if (!config) throw new Error(`No LSP covers "${file.path}". Configure it in ${CONFIG_FILE} or in the plugin's default servers.`);
     let total = 0;
     const files = [];
     for (const buffer of buffers) {

@@ -1,9 +1,18 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { lookup, release, inspect, rename, restart } from './shared/contracts.ts';
 import { Languages } from './server/languages.ts';
+import { defaultServers } from './shared/settings.ts';
 
 export default function contribute(server: PluginServerContext) {
-  const languages = new Languages();
+  const settings = server.registerSettings(defaultServers);
+  // Subscribe notifies after each successful save or reset, so lookups read the cached document.
+  let current = settings.read();
+  const stopSettings = settings.subscribe(state => { current = Promise.resolve(state); });
+  const languages = new Languages(async () => {
+    const state = await current;
+    if (state.status !== 'ready') throw new Error(`Invalid default servers in the plugin settings: ${state.error}. Fix or reset them in Settings > Plugins > LSP.`);
+    return state.values.servers;
+  });
   server.handle(lookup, async ({ workspaceId, editorId, path, kind, position, buffers }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
     if (!workspace) throw new Error('Workspace is unavailable.');
@@ -30,5 +39,5 @@ export default function contribute(server: PluginServerContext) {
     if (workspace) await languages.release(workspace.workspaceDirectory, editorId);
     return {};
   });
-  return () => languages.dispose();
+  return async () => { stopSettings(); await languages.dispose(); };
 }
