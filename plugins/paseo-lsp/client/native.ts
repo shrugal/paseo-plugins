@@ -2,6 +2,7 @@ import type { EditorView } from '@codemirror/view';
 import type { IntelligenceColors } from './intelligence.ts';
 import { renameChanges, renameInput, renameReview } from './rename.ts';
 import { symbolPicker, type PickerOptions } from './symbol-picker.ts';
+import { nameRange, type SymbolTarget } from './symbol-match.ts';
 import { setRenamePreview } from './rename-preview.ts';
 import type { EditorApi, Target } from '../shared/contracts.ts';
 import { setResults, clearResults, getHistory, setHistory, appendHistory } from './results.ts';
@@ -99,7 +100,7 @@ export class NativeNavigation {
   };
   // Browsers navigate their own history on the side buttons' mouseup unless it is cancelled.
   private mouseUp = (event: MouseEvent) => { if (event.button === this.sidePress) { this.sidePress = undefined; event.preventDefault(); } };
-  private async destination(source: Binding, target: Target) {
+  private async destination(source: Binding, target: SymbolTarget) {
     if (this.stopped) return;
     const found = new Promise<Binding>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout>;
@@ -122,7 +123,8 @@ export class NativeNavigation {
       if (point.character > line.length) throw new Error('Destination changed; rerun navigation.');
       return line.from + point.character;
     };
-    binding.view.dispatch({ selection: { anchor: offset(target.range.start), head: offset(target.range.end) }, scrollIntoView: true }); binding.view.focus();
+    const [anchor, head] = target.name ? nameRange(binding.view.state.sliceDoc(), offset(target.range.start), offset(target.range.end), target.name) : [offset(target.range.start), offset(target.range.end)];
+    binding.view.dispatch({ selection: { anchor, head }, scrollIntoView: true }); binding.view.focus();
     return binding;
   }
   private async openTarget(source: Binding, target: Target) {
@@ -135,7 +137,7 @@ export class NativeNavigation {
     } finally { this.busy = false; }
   }
   // A symbol picked in the outline or the symbol dialog opens like a definition and joins the jump history.
-  async reveal(source: Binding, target: Target) {
+  async reveal(source: Binding, target: SymbolTarget) {
     if (this.stopped || this.busy) return;
     this.busy = true;
     try { await this.jump(source, target); }
@@ -149,7 +151,7 @@ export class NativeNavigation {
     this.busy = true;
     try {
       const picker = symbolPicker(options, this.colors); this.pending.add(picker.cancel);
-      let target: Target | null;
+      let target: SymbolTarget | null;
       try { target = await picker.result; } finally { this.pending.delete(picker.cancel); }
       if (!target || this.stopped) return;
       const from = source?.element.isConnected ? source : nativeEditors(this.hostId, workspaceId).find(binding => binding.element.getClientRects().length > 0);
@@ -162,7 +164,7 @@ export class NativeNavigation {
     const selection = binding.view.state.selection.main;
     return { path: binding.path, range: { start: point(selection.anchor), end: point(selection.head) } };
   }
-  private async jump(source: Binding, target: Target) {
+  private async jump(source: Binding, target: SymbolTarget) {
     if (this.stopped) return;
     const origin = this.location(source);
     await this.destination(source, target);

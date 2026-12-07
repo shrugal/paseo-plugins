@@ -1,6 +1,26 @@
 import type { OutlineSymbol, SymbolMatch, Target } from '../shared/contracts.ts';
 
-export type PickerItem = { key: string; name: string; kind: number; detail?: string; container?: string; path?: string; depth: number; target: Target; marks: number[] };
+// A jump to a symbol. With a name, the range may cover the whole declaration and the jump selects the name inside it.
+export type SymbolTarget = Target & { name?: string };
+export type PickerItem = { key: string; name: string; kind: number; detail?: string; container?: string; path?: string; depth: number; target: SymbolTarget; marks: number[] };
+
+const word = /[\p{L}\p{N}_$]/u;
+// The first whole-word occurrence of the name between `from` and `to`, or of the name before a parameter list, as in
+// "greet(name)". A name that is not written there, such as "constructor" or "list.map() callback", gives the start.
+export function nameRange(text: string, from: number, to: number, name: string): [number, number] {
+  for (const candidate of new Set([name.trim(), name.split('(')[0].trim()])) {
+    if (!candidate) continue;
+    for (let at = text.indexOf(candidate, from); at >= 0 && at + candidate.length <= to; at = text.indexOf(candidate, at + 1)) {
+      if (!word.test(text[at - 1] ?? '') && !word.test(text[at + candidate.length] ?? '')) return [at, at + candidate.length];
+    }
+  }
+  return [from, from];
+}
+const empty = (range: Target['range']) => range.start.line === range.end.line && range.start.character === range.end.character;
+// Tree symbols carry their name's range; flat ones leave it empty, so their jump looks for the name in their range.
+export function symbolTarget(path: string, symbol: OutlineSymbol): SymbolTarget {
+  return empty(symbol.selection) ? { path, range: symbol.range, name: symbol.name } : { path, range: symbol.selection };
+}
 
 const boundary = (text: string, index: number) => index === 0 || /[\s_\-./:$]/.test(text[index - 1]) || (/[A-Z]/.test(text[index]) && /[a-z0-9]/.test(text[index - 1]));
 // The query's letters in order, case-insensitively. A run of letters, a word start and an early match score higher;
@@ -33,11 +53,11 @@ export function fileItems(symbols: OutlineSymbol[], path: string, query: string)
     parents[symbol.depth] = symbol;
     const match = fuzzyMatch(query, symbol.name);
     if (!match) return [];
-    return [{ key: String(index), name: symbol.name, kind: symbol.kind, detail: symbol.detail, container: query.trim() ? container : undefined, depth: query.trim() ? 0 : symbol.depth, target: { path, range: symbol.selection }, marks: match.marks }];
+    return [{ key: String(index), name: symbol.name, kind: symbol.kind, detail: symbol.detail, container: query.trim() ? container : undefined, depth: query.trim() ? 0 : symbol.depth, target: symbolTarget(path, symbol), marks: match.marks }];
   });
 }
 
 // Workspace matches keep the order the server ranked them in.
 export function workspaceItems(matches: SymbolMatch[], query: string): PickerItem[] {
-  return matches.map((match, index) => ({ key: String(index), name: match.name, kind: match.kind, container: match.container, path: match.path, depth: 0, target: { path: match.path, range: match.range }, marks: fuzzyMatch(query, match.name)?.marks ?? [] }));
+  return matches.map((match, index) => ({ key: String(index), name: match.name, kind: match.kind, container: match.container, path: match.path, depth: 0, target: { path: match.path, range: match.range, name: match.name }, marks: fuzzyMatch(query, match.name)?.marks ?? [] }));
 }

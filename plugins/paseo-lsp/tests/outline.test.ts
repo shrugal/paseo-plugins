@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { focusedFile, outlineRows, rowOf, samePath, symbolAt, symbolKind } from '../client/outline.ts';
-import { fileItems, fuzzyMatch, workspaceItems } from '../client/symbol-match.ts';
+import { fileItems, fuzzyMatch, nameRange, symbolTarget, workspaceItems } from '../client/symbol-match.ts';
 import type { OutlineSymbol } from '../shared/contracts.ts';
 
 const range = (start: number, end: number) => ({ start: { line: start, character: 0 }, end: { line: end, character: 80 } });
@@ -58,4 +58,21 @@ test('the symbol filter matches letters in order and prefers runs and word start
   assert.deepEqual(fileItems(symbols, 'a.ts', 'hand')[0].target, { path: 'a.ts', range: symbols[3].selection });
   const [match] = workspaceItems([{ name: 'greet', kind: 12, container: 'Greeter', path: 'src/a.ts', range: range(1, 1) }], 'grt');
   assert.deepEqual([match.path, match.container, match.marks], ['src/a.ts', 'Greeter', [0, 1, 4]]);
+});
+
+test('a jump selects the symbol name inside a declaration range', () => {
+  const text = 'export async function greetAll() {}\nexport function greet(name: string) { return greeting(name); }\n';
+  const line = text.indexOf('export function'), end = text.indexOf('\n', line);
+  assert.equal(text.slice(...nameRange(text, line, end, 'greet')), 'greet');
+  assert.deepEqual(nameRange(text, line, end, 'greet'), [line + 16, line + 21]);
+  // Whole words only, and the part before a parameter list.
+  assert.equal(text.slice(...nameRange(text, 0, end, 'greet(name)')), 'greet');
+  assert.equal(nameRange(text, 0, end, 'greet')[0], line + 16);
+  // A name that is not written in the range keeps the start.
+  assert.deepEqual(nameRange(text, line, end, 'constructor'), [line, line]);
+  assert.deepEqual(nameRange('größe = 1', 0, 9, 'größe'), [0, 5]);
+  assert.deepEqual(symbolTarget('a.ts', symbols[1]), { path: 'a.ts', range: symbols[1].selection });
+  const flat = { ...symbols[1], selection: { start: symbols[1].range.start, end: symbols[1].range.start } };
+  assert.deepEqual(symbolTarget('a.ts', flat), { path: 'a.ts', range: flat.range, name: 'greet' });
+  assert.equal(workspaceItems([{ name: 'greet', kind: 12, path: 'a.ts', range: range(1, 1) }], 'g')[0].target.name, 'greet');
 });

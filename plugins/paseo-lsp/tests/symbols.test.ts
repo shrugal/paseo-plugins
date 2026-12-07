@@ -7,6 +7,8 @@ import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { Languages } from '../server/languages.ts';
 import { outlineSymbols, workspaceMatches, rankMatches } from '../server/symbols.ts';
+import { nameRange } from '../client/symbol-match.ts';
+import { positionOffset } from '../shared/contracts.ts';
 
 const at = (line: number, character: number, endLine = line, endCharacter = character + 1) => ({ start: { line, character }, end: { line: endLine, character: endCharacter } });
 async function workspace(files: Record<string, string>, servers: unknown) {
@@ -55,8 +57,8 @@ test('workspace matches drop symbols outside the workspace and rank exact names 
     ]);
     assert.equal(result.omitted, 2);
     assert.deepEqual(result.matches, [
-      { name: 'greeting', kind: 7, container: 'Greeter', path: 'a.ts', range: at(1, 2, 1, 2) },
-      { name: 'greet', kind: 12, path: 'a.ts', range: at(4, 0, 4, 0) },
+      { name: 'greeting', kind: 7, container: 'Greeter', path: 'a.ts', range: at(1, 2, 1, 18) },
+      { name: 'greet', kind: 12, path: 'a.ts', range: at(4, 0, 4, 52) },
     ]);
     assert.deepEqual(rankMatches([...result.matches, { ...result.matches[1], name: 'Regreet' }, { ...result.matches[1], name: 'g_r_e_e_t' }], 'GREET').map(match => match.name), ['greet', 'greeting', 'Regreet', 'g_r_e_e_t']);
   } finally { await cleanup(); }
@@ -94,7 +96,11 @@ test('typescript-language-server lists file symbols and searches the workspace o
     const closed = await languages.workspaceSymbols(root, 'search', 'greet', []);
     assert.deepEqual(closed, { matches: [], omitted: 0, notes: ['"typescript" searches only once one of its files is open.'] });
     const open = await languages.workspaceSymbols(root, 'search', 'greet', [{ path: 'usage.ts', text: 'export const message = 1;\n' }]);
-    assert.deepEqual(open.matches.slice(0, 2), [{ name: 'greet', kind: 6, path: 'symbol.ts', range: at(2, 2, 2, 2) }, { name: 'greet', kind: 12, path: 'symbol.ts', range: at(4, 0, 4, 0) }]);
+    assert.deepEqual(open.matches.slice(0, 2).map(match => [match.name, match.kind, match.path, match.range.start]), [['greet', 6, 'symbol.ts', { line: 2, character: 2 }], ['greet', 12, 'symbol.ts', { line: 4, character: 0 }]]);
+    // tsserver sends the whole declaration; the jump selects the name inside it.
+    const declaration = open.matches[1].range;
+    const [from, to] = nameRange(source, positionOffset(source, declaration.start), positionOffset(source, declaration.end), 'greet');
+    assert.deepEqual([from, source.slice(from, to)], [positionOffset(source, { line: 4, character: 16 }), 'greet']);
   } finally { await languages.dispose(); await cleanup(); }
 });
 
@@ -110,7 +116,7 @@ test('basedpyright searches files that no editor has open', { timeout: 60_000 },
       await new Promise(resolve => setTimeout(resolve, 500));
       result = await languages.workspaceSymbols(root, 'search', 'wave', []);
     }
-    assert.deepEqual(result.matches, [{ name: 'wave', kind: 6, container: 'Farewell', path: 'other.py', range: at(1, 8, 1, 8) }]);
+    assert.deepEqual(result.matches, [{ name: 'wave', kind: 6, container: 'Farewell', path: 'other.py', range: at(1, 8, 1, 12) }]);
     const outline = await languages.symbols(root, 'search', 'other.py', [{ path: 'other.py', text: 'class Farewell:\n    def wave(self, hand: str) -> None: ...\n' }]);
     assert.deepEqual(outline.symbols.map(symbol => [symbol.name, symbol.depth]), [['Farewell', 0], ['wave', 1], ['hand', 2]]);
   } finally { await languages.dispose(); await cleanup(); }

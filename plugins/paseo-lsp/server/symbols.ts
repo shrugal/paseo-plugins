@@ -17,8 +17,8 @@ const collapsed = (point: Point): Range => ({ start: point, end: point });
 function samePath(uri: string, absolute: string) { try { return uri.startsWith('file:') && fileURLToPath(uri) === absolute; } catch { return false; } }
 
 // Servers answer with a DocumentSymbol tree or a flat SymbolInformation list. Both become one list in source order,
-// where a symbol's children follow it with a greater depth. A flat list is nested by range, and its symbols select
-// only their start, since their range often covers the whole declaration.
+// where a symbol's children follow it with a greater depth. A flat list is nested by range. Its range often covers the
+// whole declaration, so its selection is left empty and the client looks for the name inside the range.
 export function outlineSymbols(absolute: string, value: unknown): { symbols: OutlineSymbol[]; omitted: number } {
   const items = z.array(z.unknown()).nullable().parse(value) ?? [];
   const symbols: OutlineSymbol[] = [];
@@ -52,7 +52,7 @@ export function outlineSymbols(absolute: string, value: unknown): { symbols: Out
 }
 
 // Workspace symbols outside the workspace, such as library definitions, are dropped as navigation drops them.
-// A match selects only its start: some servers send the whole declaration as its range.
+// A match keeps the range the server sent, which can be the whole declaration; the client selects the name inside it.
 export async function workspaceMatches(root: string, value: unknown): Promise<{ matches: SymbolMatch[]; omitted: number }> {
   const items = z.array(z.unknown()).nullable().parse(value) ?? [];
   const matches: SymbolMatch[] = [];
@@ -69,7 +69,7 @@ export async function workspaceMatches(root: string, value: unknown): Promise<{ 
     }
     const path = paths.get(uri);
     if (path === undefined) { omitted++; continue; }
-    matches.push({ name: parsed.data.name, kind: parsed.data.kind, ...(parsed.data.containerName ? { container: parsed.data.containerName.slice(0, 1000) } : {}), path, range: collapsed(at?.start ?? { line: 0, character: 0 }) });
+    matches.push({ name: parsed.data.name, kind: parsed.data.kind, ...(parsed.data.containerName ? { container: parsed.data.containerName.slice(0, 1000) } : {}), path, range: at ?? collapsed({ line: 0, character: 0 }) });
   }
   return { matches, omitted };
 }

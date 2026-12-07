@@ -1,8 +1,7 @@
 import type { IntelligenceColors } from './intelligence.ts';
-import type { Target } from '../shared/contracts.ts';
 import { renameDialog } from './rename.ts';
 import { symbolKind } from './outline.ts';
-import type { PickerItem } from './symbol-match.ts';
+import type { PickerItem, SymbolTarget } from './symbol-match.ts';
 
 export type PickerOptions = {
   title: string;
@@ -15,7 +14,7 @@ export type PickerOptions = {
 const LIMIT = 1000;
 // A search field over a list of symbols, in the rename dialog's style. Arrow keys move through the list, Enter opens
 // the symbol and Escape closes the dialog.
-export function symbolPicker(options: PickerOptions, colors?: IntelligenceColors): { result: Promise<Target | null>; cancel(): void } {
+export function symbolPicker(options: PickerOptions, colors?: IntelligenceColors): { result: Promise<SymbolTarget | null>; cancel(): void } {
   const dialog = renameDialog(colors); dialog.setAttribute('aria-label', options.title);
   dialog.style.width = '640px';
   const style = document.createElement('style');
@@ -40,8 +39,8 @@ export function symbolPicker(options: PickerOptions, colors?: IntelligenceColors
   dialog.append(style, title, input, status, list); document.body.append(dialog);
 
   let items: PickerItem[] = [], active = 0, request = 0, timer: ReturnType<typeof setTimeout> | undefined, finished = false;
-  let finish!: (value: Target | null) => void;
-  const result = new Promise<Target | null>(resolve => {
+  let finish!: (value: SymbolTarget | null) => void;
+  const result = new Promise<SymbolTarget | null>(resolve => {
     finish = value => { if (finished) return; finished = true; clearTimeout(timer); dialog.close(); dialog.remove(); resolve(value); };
   });
   const select = (index: number) => {

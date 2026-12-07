@@ -6,6 +6,7 @@ import type { OutlineSymbol } from '../shared/contracts.ts';
 import { getAdapter, subscribeAdapters } from './native-installer.tsx';
 import { nativeEditors } from './native.ts';
 import { editorFor, focusedFile, outlineRows, rowOf, symbolAt, symbolKind, type OutlineRow } from './outline.ts';
+import { symbolTarget } from './symbol-match.ts';
 
 type Outline = { path: string; symbols: OutlineSymbol[]; omitted: number; note?: string; error?: string; loading: boolean };
 const ROW = 26;
@@ -63,7 +64,7 @@ export function OutlinePanel({ host, workspaceId, theme, layout }: PluginWorkspa
   };
   const open = (symbol: OutlineSymbol) => {
     const binding = path && editorFor(nativeEditors(host.id, workspaceId), path);
-    if (binding && adapter) void adapter.navigation.reveal(binding, { path: binding.path, range: symbol.selection });
+    if (binding && adapter) void adapter.navigation.reveal(binding, symbolTarget(binding.path, symbol));
   };
 
   const colors = theme.colors;
