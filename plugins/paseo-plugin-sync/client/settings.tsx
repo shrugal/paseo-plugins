@@ -3,7 +3,6 @@ import { useRpc, useSettings, useSubscription, type PluginSurfaceProps } from "@
 import {
   SettingsAction,
   SettingsCard,
-  SettingsInput,
   SettingsRow,
   SettingsSection,
   SettingsSelect,
@@ -23,7 +22,13 @@ import {
 } from "../shared/contract";
 import { syncSettings, type SyncConfig } from "../shared/settings";
 import { HostsSection } from "./hosts";
-import { clock, errorText, makeStyles, toggle, type Styles } from "./styles";
+import { capitalize, clock, errorText, makeStyles, toggle, type Styles } from "./styles";
+
+const PLUGINS_INFO =
+  "A plugin's switch covers only this host. Off, this host neither sends its changes to the plugin nor " +
+  "applies changes from other hosts, but it still passes them on. The switch itself installs or removes " +
+  "nothing. To remove a plugin only here, turn it off first, then uninstall it. Turned back on, the plugin " +
+  "takes the version the other hosts have.";
 
 export function SyncSettings({ theme }: PluginSurfaceProps) {
   const styles = useMemo(() => makeStyles(theme), [theme]);
@@ -105,7 +110,7 @@ export function SyncSettings({ theme }: PluginSurfaceProps) {
         styles={styles}
       />
 
-      <SettingsSection title="Plugins">
+      <SettingsSection title="Plugins" info={PLUGINS_INFO}>
         <SettingsCard>
           {(status?.plugins ?? []).map((plugin) => (
             <PluginRows
@@ -119,9 +124,12 @@ export function SyncSettings({ theme }: PluginSurfaceProps) {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Fields kept on this host">
-        <FieldRules config={config} saving={settings.saving} update={update} />
-      </SettingsSection>
+      <FieldsSection
+        config={config}
+        plugins={status?.plugins ?? []}
+        saving={settings.saving}
+        update={update}
+      />
 
       <SettingsSection title="Activity">
         <SettingsCard>
@@ -177,7 +185,7 @@ function PluginRows({
         ? plugin.settings.map((group) => (
             <SettingsSwitch
               key={group.id}
-              label={`${name}: ${group.id} settings`}
+              label={`↳ ${capitalize(group.id)} settings`}
               hint={group.fields.length > 0 ? `Kept on this host: ${group.fields.join(", ")}` : undefined}
               value={!group.excluded}
               disabled={saving}
@@ -205,41 +213,131 @@ function noteText(note: NonNullable<PluginStatus["note"]>): string {
   return note.retryAt ? `${note.text}. Next try at ${clock(note.retryAt, true)}.` : note.text;
 }
 
-function FieldRules({
+function FieldsSection({
   config,
+  plugins,
   saving,
   update,
 }: {
   config: SyncConfig;
+  plugins: readonly PluginStatus[];
   saving: boolean;
   update: (patch: Partial<SyncConfig>) => void;
 }) {
-  const current = config.excludeSettings.filter((rule) => rule.includes("."));
-  const [text, setText] = useState(current.join(", "));
-  const rules = parseRules(text);
-  const changed = rules.join(",") !== current.join(",");
+  const rules = config.excludeSettings.filter((rule) => rule.includes("."));
+  const setRules = (next: string[]) =>
+    update({ excludeSettings: [...config.excludeSettings.filter((rule) => !rule.includes(".")), ...next] });
+  return (
+    <>
+      <SettingsSection title="Fields kept on this host">
+        <SettingsCard>
+          {rules.length === 0 ? (
+            <SettingsRow
+              label="No fields yet"
+              hint="Add one below. A field listed here keeps its value on this host while the rest of its settings sync."
+            />
+          ) : (
+            rules.map((rule) => (
+              <SettingsAction
+                key={rule}
+                label={rule}
+                hint={fieldHint(rule, plugins)}
+                actionLabel="Remove"
+                disabled={saving}
+                onPress={() => setRules(rules.filter((other) => other !== rule))}
+              />
+            ))
+          )}
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="Add a field">
+        <AddField
+          plugins={plugins}
+          rules={rules}
+          saving={saving}
+          onAdd={(rule) => setRules([...rules, rule])}
+        />
+      </SettingsSection>
+    </>
+  );
+}
+
+function AddField({
+  plugins,
+  rules,
+  saving,
+  onAdd,
+}: {
+  plugins: readonly PluginStatus[];
+  rules: readonly string[];
+  saving: boolean;
+  onAdd: (rule: string) => void;
+}) {
+  const [groupChoice, setGroupChoice] = useState("");
+  const [fieldChoice, setFieldChoice] = useState("");
+  const groups = plugins.flatMap((plugin) =>
+    plugin.mode !== "synced" || plugin.id === PLUGIN_ID
+      ? []
+      : plugin.settings
+          .filter((group) => !group.excluded && group.allFields.length > 0)
+          .map((group) => ({
+            value: `${plugin.id}/${group.id}`,
+            label: `${plugin.name ?? plugin.id} · ${capitalize(group.id)} settings`,
+            fields: group.allFields,
+          })),
+  );
+  const group = groups.find((candidate) => candidate.value === groupChoice) ?? groups[0];
+  if (!group) {
+    return (
+      <SettingsCard>
+        <SettingsRow
+          label="No settings to choose from yet"
+          hint="Settings show up here once a synced plugin has saved them on one of your hosts."
+        />
+      </SettingsCard>
+    );
+  }
+  const fields = group.fields.filter((name) => !rules.includes(`${group.value}.${name}`));
+  const field = fields.includes(fieldChoice) ? fieldChoice : fields[0];
+  const rule = field ? `${group.value}.${field}` : null;
   return (
     <SettingsCard>
-      <SettingsInput
-        label="Settings fields"
-        hint="Comma-separated, as plugin/settings.field, for example gitlab/features.explorer. These keep their value on this host."
-        initialValue={current.join(", ")}
-        placeholder="plugin/settings.field"
+      <SettingsSelect
+        label="Settings"
+        value={group.value}
+        options={groups.map(({ value, label }) => ({ value, label }))}
         disabled={saving}
-        onChangeText={setText}
+        onValueChange={setGroupChoice}
       />
+      {field ? (
+        <SettingsSelect
+          label="Field"
+          value={field}
+          options={fields.map((name) => ({ value: name, label: name }))}
+          disabled={saving}
+          onValueChange={setFieldChoice}
+        />
+      ) : (
+        <SettingsRow label="Field" hint="Every field of these settings is kept on this host already." />
+      )}
       <SettingsAction
-        label="Save fields"
-        actionLabel="Save"
-        disabled={saving || !changed}
-        onPress={() =>
-          update({
-            excludeSettings: [...config.excludeSettings.filter((rule) => !rule.includes(".")), ...rules],
-          })
-        }
+        label="Keep it on this host"
+        hint={rule ?? undefined}
+        actionLabel="Add"
+        disabled={saving || !rule}
+        onPress={() => {
+          if (rule) onAdd(rule);
+        }}
       />
     </SettingsCard>
   );
+}
+
+function fieldHint(rule: string, plugins: readonly PluginStatus[]): string {
+  const [pluginId = "", group = ""] = rule.slice(0, rule.indexOf(".")).split("/");
+  const plugin = plugins.find((candidate) => candidate.id === pluginId);
+  if (!plugin) return "Plugin not installed here";
+  return `${plugin.name ?? plugin.id} · ${capitalize(group)} settings`;
 }
 
 function ActivityRow({ item, styles, theme }: { item: Activity; styles: Styles; theme: PluginTheme }) {
@@ -255,17 +353,6 @@ function ActivityRow({ item, styles, theme }: { item: Activity; styles: Styles; 
       <Text style={[styles.text, { color }]}>{item.text}</Text>
     </View>
   );
-}
-
-export function parseRules(text: string): string[] {
-  return [
-    ...new Set(
-      text
-        .split(",")
-        .map((rule) => rule.trim())
-        .filter((rule) => /^[^/\s]+\/[^.\s]+\.\S+$/.test(rule)),
-    ),
-  ];
 }
 
 function stateError(status: SyncStatus | null, live: ReturnType<typeof useSubscription>): string | null {

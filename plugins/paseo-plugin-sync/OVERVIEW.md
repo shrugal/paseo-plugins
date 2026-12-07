@@ -50,10 +50,13 @@ stay as they are. Inbound hosts show their sync state and are renamed or removed
 ## Choosing what syncs
 
 - Turn a plugin off in the list to keep it out of sync on this host. Its changes are neither sent nor
-  applied here.
+  applied here, but the host still passes them on between other hosts. The switch itself installs or
+  removes nothing. To remove a plugin from one host only, turn it off there first, then uninstall it.
+  Turned back on, the plugin takes the version the other hosts have.
 - Turn off a settings group to keep that plugin's settings different on this host.
-- List single settings fields under **Fields kept on this host**, as `plugin/settings.field`, to keep
-  only those, for example a local path.
+- Pick single settings fields under **Add a field** to keep only those on this host, for example a local
+  path. Choose the settings, then the field. They are listed under **Fields kept on this host**, as
+  `plugin/settings.field`, where you can remove them again.
 - **Sync with** limits syncing to chosen hosts.
 
 ## Data and limits

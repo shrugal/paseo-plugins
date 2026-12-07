@@ -269,6 +269,27 @@ test("a plugin and its settings installed on one host appear on the other", asyn
   });
 });
 
+test("each settings group lists every field name it knows for the field picker", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b", { excludeSettings: ["demo/prefs.path"] });
+  a.local.values.set(DEMO, gitPlugin("r1"));
+  b.local.values.set(DEMO, gitPlugin("r1"));
+  b.local.values.set(DEMO_SETTINGS, settings({ path: "/here" }));
+  network.link("a", "b");
+  a.engine.start();
+  b.engine.start();
+  await online(a.engine, "b");
+
+  a.local.set(DEMO_SETTINGS, settings({ theme: "dark", font: "mono" }));
+  await eventually(() => {
+    const status = b.engine.status().plugins.find((plugin) => plugin.id === "demo");
+    assert.deepEqual(status?.settings, [
+      { id: "prefs", excluded: false, fields: ["path"], allFields: ["font", "path", "theme"] },
+    ]);
+  });
+});
+
 test("changes on the host without the link reach the other through its feed", async () => {
   const network = new Network();
   const a = host(network, "a");

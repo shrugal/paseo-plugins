@@ -65,7 +65,14 @@ export const pluginStatusSchema = z.object({
   name: z.string().nullable(),
   installed: z.boolean(),
   mode: z.enum(["synced", "excluded", "local"]),
-  settings: z.array(z.object({ id: z.string(), excluded: z.boolean(), fields: z.array(z.string()) })),
+  settings: z.array(
+    z.object({
+      id: z.string(),
+      excluded: z.boolean(),
+      fields: z.array(z.string()),
+      allFields: z.array(z.string()),
+    }),
+  ),
   note: z
     .object({
       text: z.string(),

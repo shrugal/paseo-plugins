@@ -8,7 +8,7 @@ import {
   type SyncStatus,
 } from "../shared/contract";
 import { syncSettings, type SyncConfig } from "../shared/settings";
-import { isObject, isRemoved, parseKey, Scope, type Entry } from "./entries";
+import { isObject, isRemoved, parseKey, Scope, type Entry, type JsonValue } from "./entries";
 import type {
   HostChanges,
   HostInfo,
@@ -606,7 +606,12 @@ export class SyncEngine {
             : ("excluded" as const);
         const settings = [...(groups.get(id) ?? [])].sort().map((settingsId) => {
           const key = `settings/${id}/${settingsId}`;
-          return { id: settingsId, excluded: !scope.includes(key), fields: [...scope.excludedFields(key)] };
+          return {
+            id: settingsId,
+            excluded: !scope.includes(key),
+            fields: [...scope.excludedFields(key)],
+            allFields: fieldNames(view.values.get(key), this.replica.entry(key)?.value),
+          };
         });
         return {
           id,
@@ -685,4 +690,13 @@ function shortRevision(revision: string): string {
 
 function message(error: unknown): string {
   return cleanMessage(error);
+}
+
+function fieldNames(...values: (JsonValue | undefined)[]): string[] {
+  const names = new Set<string>();
+  for (const value of values) {
+    if (isObject(value) && isObject(value.values))
+      for (const name of Object.keys(value.values)) names.add(name);
+  }
+  return [...names].sort();
 }

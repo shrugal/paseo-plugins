@@ -25,6 +25,10 @@ export function toggle(list: readonly string[], value: string, include: boolean)
   return include ? [...rest, value] : rest;
 }
 
+export function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function clock(time: number, seconds = false): string {
   return new Date(time).toLocaleTimeString([], {
     hour: "2-digit",
