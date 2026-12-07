@@ -1,2 +1,5 @@
 node_modules/
 package-lock.json
+
+# Plugins imported with git subtree keep their upstream's formatting (see AGENTS.md)
+plugins/paseo-quick-chat/

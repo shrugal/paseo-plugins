@@ -31,7 +31,7 @@ Paseo and confirm it there.
 
 ## Conventions
 
-- Every plugin `tsconfig.json` extends `tsconfig.base.json`. Do not copy compiler options into a plugin.
+- Every plugin `tsconfig.json` extends `tsconfig.base.json` (except subtree plugins, below). Do not copy compiler options into a plugin.
 - Prettier is configured once at the root: `printWidth` 110.
 
 - Conventional Commits with a lowercase subject, enforced by `.githooks/commit-msg`.
@@ -39,6 +39,16 @@ Paseo and confirm it there.
   uniform; keep it that way when adding a package.
 - English everywhere in code, documentation, and commits.
 - Small, surgical changes. Do not reformat or refactor code you are not changing.
+
+## Plugins from other repositories
+
+Some plugins are git subtree imports of another repository; each has an `UPSTREAM.md` that names its source,
+lists the changes in this copy and shows how to merge upstream releases. They keep upstream's formatting, files,
+`package.json`, `tsconfig.json` and test runner, and Prettier skips them (`.prettierignore`), so upstream merges
+apply cleanly and changes can go back upstream as pull requests.
+
+- Write changes in upstream's style, and keep each change that could go upstream in its own commit.
+- Keep notes about the copy in `UPSTREAM.md`, not in upstream's README, changelog or license.
 
 ## Adding a package
 

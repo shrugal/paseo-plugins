@@ -15,6 +15,7 @@ paseo plugin add git:shrugal/paseo-plugins:plugins/<name>
 | [`plugins/paseo-gitlab`](plugins/paseo-gitlab)               | Mini GitLab in Paseo: explorer UI, CLI and MCP server                 |
 | [`plugins/paseo-prompt-bubble`](plugins/paseo-prompt-bubble) | Draws your prompts with Markdown, pasted images and annotation quotes |
 | [`plugins/paseo-plugin-sync`](plugins/paseo-plugin-sync)     | Keeps plugins and their settings in sync across linked hosts          |
+| [`plugins/paseo-quick-chat`](plugins/paseo-quick-chat)       | Chats without a project, with a host dropdown; copy of 5h0ov's plugin |
 
 Use `--ref <branch|tag|commit>` to pick a version for the first install.
 
@@ -36,6 +37,10 @@ package keeps only its own code, `package.json`, `CHANGELOG.md` and docs. See [A
 The GitLab plugin and the repository setup come from [kern0x1b/paseo-plugins](https://github.com/kern0x1b/paseo-plugins)
 by kern0x1b. This repository keeps that history and continues the GitLab plugin without the fleet, channels and
 Slack parts.
+
+The Quick Chat plugin is [5h0ov/paseo-quick-chat](https://github.com/5h0ov/paseo-quick-chat) by 5h0ov (version 0.3.0,
+MIT), imported with git subtree and with a host dropdown added on top. Its folder keeps the original license notice;
+[its UPSTREAM.md](plugins/paseo-quick-chat/UPSTREAM.md) lists the changes and how to merge upstream releases.
 
 ## License
 
