@@ -2,6 +2,7 @@ import type { EditorView } from '@codemirror/view';
 import type { IntelligenceColors } from './intelligence.ts';
 import { renameChanges, renameInput, renameReview } from './rename.ts';
 import { symbolPicker, type PickerOptions } from './symbol-picker.ts';
+import { kindFilter } from './kind-filter.ts';
 import { nameRange, type SymbolTarget } from './symbol-match.ts';
 import { setRenamePreview } from './rename-preview.ts';
 import type { EditorApi, Target } from '../shared/contracts.ts';
@@ -150,7 +151,7 @@ export class NativeNavigation {
     if (this.stopped || this.busy) return;
     this.busy = true;
     try {
-      const picker = symbolPicker(options, this.colors); this.pending.add(picker.cancel);
+      const picker = symbolPicker(options, kindFilter(this.hostId), this.colors); this.pending.add(picker.cancel);
       let target: SymbolTarget | null;
       try { target = await picker.result; } finally { this.pending.delete(picker.cancel); }
       if (!target || this.stopped) return;

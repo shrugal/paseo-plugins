@@ -49,7 +49,7 @@ test('outline rows sort siblings by name and hide kinds, keeping parents of show
   assert.equal(filtered[rowOf(filtered, symbols, 3)].symbol.name, 'wave');
   assert.equal(rowOf(outlineRows(symbols, new Set(), { hidden: new Set([5, 6, 12]) }), symbols, 6), -1);
   assert.equal(sorted[rowOf(sorted, symbols, 3)].symbol.name, 'hand');
-  // The kind filter: a press toggles a kind, a hold hides every other kind.
+  // The filter the outline and the symbol dialogs share: a press toggles a kind, a hold hides every other kind.
   assert.deepEqual(toggleKind([13, 5], 6), [5, 6, 13]);
   assert.deepEqual(toggleKind([5, 6, 13], 6), [5, 13]);
   const only = onlyKind(12);

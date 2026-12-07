@@ -2,14 +2,16 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useSettings } from '@getpaseo/plugin/client';
 import { symbolFilter } from '../shared/settings.ts';
 
-// The kinds that the outline hides, per host. A mounted component keeps this store in step with the device settings
-// through useKindFilterSync, so code outside components can use the filter too.
+// The kinds that the outline and both symbol dialogs hide, per host. The dialogs open from actions, which cannot read
+// settings, so a mounted component keeps this store in step with the device settings through useKindFilterSync.
+export type KindFilter = { get(): readonly number[]; set(hidden: readonly number[]): void; subscribe(listener: () => void): () => void };
 const none: readonly number[] = [];
 const filters = new Map<string, readonly number[]>(), unsaved = new Set<string>(), listeners = new Set<() => void>();
 const changed = () => { for (const listener of listeners) listener(); };
 export const getHiddenKinds = (hostId: string) => filters.get(hostId) ?? none;
 export function setHiddenKinds(hostId: string, hidden: readonly number[]) { filters.set(hostId, hidden); unsaved.add(hostId); changed(); }
 export function subscribeHiddenKinds(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
+export const kindFilter = (hostId: string): KindFilter => ({ get: () => getHiddenKinds(hostId), set: hidden => setHiddenKinds(hostId, hidden), subscribe: subscribeHiddenKinds });
 
 const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((kind, index) => kind === b[index]);
 // Loads the stored filter, and saves the latest change once the previous save has finished. A failed save, such as a

@@ -24,7 +24,7 @@ export function outlineKinds(symbols: readonly { kind: number }[]) {
   for (const symbol of symbols) counts.set(symbol.kind, (counts.get(symbol.kind) ?? 0) + 1);
   return [...counts].sort(([a], [b]) => a - b).map(([kind, count]) => ({ kind, count }));
 }
-// The kind filter is the list of hidden kinds. A press hides or shows one kind;
+// The kind filter of the outline and the symbol dialogs is the list of hidden kinds. A press hides or shows one kind;
 // a hold shows only one, hiding every other kind rather than only those present, so it holds in other files too.
 export const toggleKind = (hidden: readonly number[], kind: number) => hidden.includes(kind) ? hidden.filter(item => item !== kind) : [...hidden, kind].sort((a, b) => a - b);
 export const onlyKind = (kind: number) => symbolKinds.filter(item => item !== kind);

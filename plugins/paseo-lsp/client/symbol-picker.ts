@@ -1,6 +1,7 @@
 import type { IntelligenceColors } from './intelligence.ts';
+import type { KindFilter } from './kind-filter.ts';
 import { renameDialog } from './rename.ts';
-import { symbolKind } from './outline.ts';
+import { onlyKind, outlineKinds, symbolKind, toggleKind } from './outline.ts';
 import type { PickerItem, SymbolTarget } from './symbol-match.ts';
 
 export type PickerOptions = {
@@ -13,8 +14,8 @@ export type PickerOptions = {
 
 const LIMIT = 1000;
 // A search field over a list of symbols, in the rename dialog's style. Arrow keys move through the list, Enter opens
-// the symbol and Escape closes the dialog.
-export function symbolPicker(options: PickerOptions, colors?: IntelligenceColors): { result: Promise<SymbolTarget | null>; cancel(): void } {
+// the symbol and Escape closes the dialog. The kind chips use the filter the outline shows too.
+export function symbolPicker(options: PickerOptions, filter: KindFilter, colors?: IntelligenceColors): { result: Promise<SymbolTarget | null>; cancel(): void } {
   const dialog = renameDialog(colors); dialog.setAttribute('aria-label', options.title);
   dialog.style.width = '640px';
   const style = document.createElement('style');
@@ -29,6 +30,12 @@ export function symbolPicker(options: PickerOptions, colors?: IntelligenceColors
     dialog[data-lsp-rename] [data-where] { flex:0 1 auto; min-width:6em; margin-left:auto; direction:rtl; text-align:left; }
     dialog[data-lsp-rename] mark { background:none; color:var(--accent); font-weight:700; }
     dialog[data-lsp-rename] [data-status] { margin-top:8px; font-size:12px; opacity:.75; white-space:pre-line; }
+    dialog[data-lsp-rename] [data-kinds] { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; }
+    dialog[data-lsp-rename] [data-kinds]:empty { display:none; }
+    dialog[data-lsp-rename] [data-kinds] button { padding:1px 8px; border-radius:11px; font-size:12px; line-height:18px; background:color-mix(in srgb,var(--foreground) 8%,transparent); }
+    dialog[data-lsp-rename] [data-kinds] button[aria-pressed=false] { border-color:transparent; background:none; opacity:.55; text-decoration:line-through; }
+    dialog[data-lsp-rename] [data-kinds] button span { margin-left:5px; opacity:.65; }
+    dialog[data-lsp-rename] [data-kinds] button[data-all] { border-color:transparent; background:none; color:var(--accent); }
   `;
   const title = document.createElement('h2'); title.textContent = options.title; title.style.marginBottom = '12px';
   const input = document.createElement('input'); input.type = 'search'; input.placeholder = 'Symbol name'; input.spellcheck = false; input.autocomplete = 'off';
@@ -36,13 +43,17 @@ export function symbolPicker(options: PickerOptions, colors?: IntelligenceColors
   const list = document.createElement('ul'); list.setAttribute('role', 'listbox'); list.id = `lsp-symbols-${Math.random().toString(36).slice(2)}`; list.setAttribute('aria-label', 'Symbols');
   input.setAttribute('aria-controls', list.id);
   const status = document.createElement('div'); status.dataset.status = ''; status.setAttribute('aria-live', 'polite');
-  dialog.append(style, title, input, status, list); document.body.append(dialog);
+  const kinds = document.createElement('div'); kinds.dataset.kinds = ''; kinds.setAttribute('role', 'group'); kinds.setAttribute('aria-label', 'Filter by kind');
+  dialog.append(style, title, input, kinds, status, list); document.body.append(dialog);
 
-  let items: PickerItem[] = [], active = 0, request = 0, timer: ReturnType<typeof setTimeout> | undefined, finished = false;
+  let answer: { items: PickerItem[]; note?: string } | undefined, items: PickerItem[] = [], active = 0, request = 0, finished = false;
+  let timer: ReturnType<typeof setTimeout> | undefined, hold: ReturnType<typeof setTimeout> | undefined, held = false;
   let finish!: (value: SymbolTarget | null) => void;
   const result = new Promise<SymbolTarget | null>(resolve => {
-    finish = value => { if (finished) return; finished = true; clearTimeout(timer); dialog.close(); dialog.remove(); resolve(value); };
+    finish = value => { if (finished) return; finished = true; clearTimeout(timer); clearTimeout(hold); stop(); dialog.close(); dialog.remove(); resolve(value); };
   });
+  // The filter can change while the dialog is open, when the stored one loads.
+  const stop = filter.subscribe(() => { if (answer) render(); });
   const select = (index: number) => {
     if (!items.length) return;
     active = Math.max(0, Math.min(items.length - 1, index));
@@ -59,7 +70,30 @@ export function symbolPicker(options: PickerOptions, colors?: IntelligenceColors
     }
     return element;
   };
-  const render = (next: PickerItem[], note?: string) => {
+  // A chip for each kind among the matches, before the filter. Pressing one keeps the focus in the field.
+  const chip = (kind: number, count: number) => {
+    const { label } = symbolKind(kind), shown = !filter.get().includes(kind);
+    const button = document.createElement('button'); button.type = 'button'; button.dataset.chip = String(kind);
+    button.setAttribute('aria-pressed', String(shown)); button.title = `${shown ? 'Hide' : 'Show'} ${label} symbols; hold to show only these`;
+    const number = document.createElement('span'); number.textContent = String(count);
+    button.append(label, number);
+    button.addEventListener('mousedown', event => event.preventDefault());
+    // A hold shows only this kind, and the mouse click that ends it does nothing. Enter and Space always toggle.
+    button.addEventListener('pointerdown', () => { held = false; clearTimeout(hold); hold = setTimeout(() => { held = true; filter.set(onlyKind(kind)); }, 500); });
+    for (const type of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(type, () => clearTimeout(hold));
+    button.addEventListener('click', event => { if (held && event.detail) held = false; else filter.set(toggleKind(filter.get(), kind)); });
+    return button;
+  };
+  const showAll = document.createElement('button'); showAll.type = 'button'; showAll.dataset.all = ''; showAll.textContent = 'Show all';
+  showAll.addEventListener('mousedown', event => event.preventDefault());
+  showAll.addEventListener('click', () => { filter.set([]); input.focus(); });
+  const render = () => {
+    const hidden = filter.get(), all = answer?.items ?? [], next = all.filter(item => !hidden.includes(item.kind)), note = answer?.note;
+    // Chips are rebuilt, so a chip that had the keyboard focus gets it back.
+    const focused = kinds.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.chip : undefined;
+    const counts = outlineKinds(all);
+    kinds.replaceChildren(...counts.map(({ kind, count }) => chip(kind, count)), ...counts.some(({ kind }) => hidden.includes(kind)) ? [showAll] : []);
+    if (focused) kinds.querySelector<HTMLElement>(`[data-chip="${focused}"]`)?.focus();
     items = next.slice(0, LIMIT); list.replaceChildren(); input.removeAttribute('aria-activedescendant');
     for (const [index, item] of items.entries()) {
       const option = document.createElement('li'); option.id = `${list.id}-${index}`; option.setAttribute('role', 'option');
@@ -76,15 +110,16 @@ export function symbolPicker(options: PickerOptions, colors?: IntelligenceColors
       option.addEventListener('click', () => finish(item.target));
       list.append(option);
     }
-    status.textContent = [note, next.length > LIMIT ? `Showing the first ${LIMIT} of ${next.length}. Type to narrow the list.` : '', next.length || note ? '' : 'No symbols match.'].filter(Boolean).join('\n');
+    const empty = next.length ? '' : all.length ? 'No symbols of the shown kinds match.' : note ? '' : 'No symbols match.';
+    status.textContent = [note, next.length > LIMIT ? `Showing the first ${LIMIT} of ${next.length}. Type to narrow the list.` : '', empty].filter(Boolean).join('\n');
     select(0);
   };
   const search = () => {
     const query = input.value, current = ++request;
-    if (!items.length) status.textContent = 'Searching…';
+    if (!answer?.items.length) status.textContent = 'Searching…';
     options.search(query).then(
-      answer => { if (!finished && current === request) render(answer.items, answer.note); },
-      error => { if (!finished && current === request) render([], error instanceof Error ? error.message : String(error)); },
+      next => { if (!finished && current === request) { answer = next; render(); } },
+      error => { if (!finished && current === request) { answer = { items: [], note: error instanceof Error ? error.message : String(error) }; render(); } },
     );
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, options.debounce ?? 0); });

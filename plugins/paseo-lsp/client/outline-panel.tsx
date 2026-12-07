@@ -13,7 +13,7 @@ import { symbolTarget } from './symbol-match.ts';
 
 type Outline = { path: string; symbols: OutlineSymbol[]; omitted: number; note?: string; error?: string; loading: boolean };
 const ROW = 26;
-// The sort applies to every file and persists with the tab; the kind filter is kept on the device.
+// The sort applies to every file and persists with the tab; the kind filter is the one the symbol dialogs share.
 const viewState = z.object({ sort: z.enum(['position', 'name']) });
 const defaultView: z.output<typeof viewState> = { sort: 'position' };
 
