@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { configJson, fromDrafts, presetDraft, toDrafts } from '../client/settings-draft.ts';
+import { configJson, fromDrafts, importDrafts, presetDraft, toDrafts } from '../client/settings-draft.ts';
 import { defaultServers } from '../shared/settings.ts';
 
 test('settings drafts round-trip saved servers and copy as .paseo/lsp.json', () => {
@@ -36,4 +36,27 @@ test('settings drafts normalize input and report each invalid field', () => {
   assert.match(errors[`${typescript.key}.path`], /inside the workspace/);
   assert.match(errors[`${typescript.key}.languages`], /not a file extension/);
   assert.match(errors['ty.languages'], /already covers/);
+});
+
+test('imported JSON merges into the drafts by name', () => {
+  const drafts = toDrafts(defaultServers.schema.parse({ servers: {
+    python: { command: 'pyright', languages: { py: 'python' } },
+    rust: { command: 'rust-analyzer', languages: { rs: 'rust' } },
+    go: { command: 'gopls', languages: { go: 'go' } },
+  } }));
+  const imported = importDrafts(JSON.stringify({ servers: {
+    python: { command: 'basedpyright-langserver', args: ['--stdio'], languages: { py: 'python' }, settings: { 'basedpyright.analysis.typeCheckingMode': 'strict' } },
+    rust: null, missing: null,
+    typescript: { command: 'typescript-language-server', args: ['--stdio'], languages: { ts: 'typescript' } },
+  } }), drafts);
+  assert.ok(!('error' in imported));
+  assert.deepEqual([imported.added, imported.replaced, imported.removed], [1, 1, 1]);
+  assert.deepEqual(imported.drafts.map(draft => draft.name), ['python', 'go', 'typescript']);
+  assert.equal(imported.drafts[1], drafts[2]);
+  assert.deepEqual(fromDrafts(imported.drafts).values?.servers.python, { path: '.', command: 'basedpyright-langserver', args: ['--stdio'], languages: { py: 'python' }, settings: { 'basedpyright.analysis.typeCheckingMode': 'strict' } });
+  for (const [text, message] of [['', /Paste/], ['{', /not valid JSON/], ['{"python":{}}', /format of \.paseo\/lsp\.json/], ['{"servers":{}}', /no servers/], ['{"servers":{"python":{"command":"pyright"}}}', /^servers\.python\.languages:/]] as const) {
+    const result = importDrafts(text, drafts);
+    assert.ok('error' in result);
+    assert.match(result.error, message);
+  }
 });

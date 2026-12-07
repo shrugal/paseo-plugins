@@ -27,8 +27,8 @@ These stay in this copy:
 - The plugin is built against the Paseo 0.19 SDK and requires Paseo 0.19.0 or later, for APIs such as `copyText`.
   `package.json` pins `@getpaseo/plugin` and `@getpaseo/client` at 0.19.3.
 - Default servers in the plugin settings, combined with each workspace's `.paseo/lsp.json`, and a settings screen
-  that edits them and copies them as JSON. Upstream removed its settings screen on purpose, so these are not meant
-  to go back.
+  that edits them, copies them as JSON and imports JSON. Upstream removed its settings screen on purpose, so these
+  are not meant to go back.
 
 Everything else, including the formatting and `tsconfig.json`, is upstream's. The plugin's own
 `package-lock.json` is kept in step with `package.json`, because installs from Git run `npm ci` in the plugin

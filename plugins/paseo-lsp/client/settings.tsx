@@ -3,12 +3,13 @@ import { Pressable, Text, View } from 'react-native';
 import { useSettings, type PluginSurfaceProps } from '@getpaseo/plugin/client';
 import { Icon, SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSelect, TextInput, copyText, useToast } from '@getpaseo/plugin/client/ui';
 import { CONFIG_FILE, defaultServers } from '../shared/settings.ts';
-import { configJson, fromDrafts, newKey, presetDraft, presets, toDrafts, type ServerDraft } from './settings-draft.ts';
+import { configJson, fromDrafts, importDrafts, newKey, presetDraft, presets, toDrafts, type ServerDraft } from './settings-draft.ts';
 
 type Colors = PluginSurfaceProps['theme']['colors'];
 type Draft = { revision: string; servers: ServerDraft[]; dirty: boolean; generation: number };
 
 const INTRO = `Default servers apply to every workspace on this host. A workspace's ${CONFIG_FILE} replaces a server of the same name, or turns it off with null. A workspace server for the same extensions at the same path wins over a default with another name, and a default whose path a workspace lacks does not apply there.`;
+const IMPORT = `Paste servers in the format of ${CONFIG_FILE}. A server replaces the one of the same name, null removes it, and other names are added.`;
 
 function styles(colors: Colors) {
   return {
@@ -91,6 +92,8 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
   const [draft, setDraft] = useState<Draft>();
   const [preset, setPreset] = useState(presets[0].id);
   const [attempted, setAttempted] = useState(false);
+  const [pasted, setPasted] = useState('');
+  const [importError, setImportError] = useState<string>();
   const revision = settings.status === 'ready' ? settings.revision : undefined;
   // Capture the saved servers when the screen opens; refresh them after a save, or a change elsewhere when nothing is edited.
   useEffect(() => {
@@ -122,6 +125,14 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
     try { await copyText(configJson(result.values)); toast.show(`Copied in the format of ${CONFIG_FILE}.`, { variant: 'success' }); }
     catch (error) { toast.error(`Copying failed: ${error instanceof Error ? error.message : String(error)}`); }
   };
+  const importJson = () => {
+    const imported = importDrafts(pasted, draft.servers);
+    if ('error' in imported) { setImportError(imported.error); return; }
+    edit(() => imported.drafts);
+    setPasted('');
+    const counts = [[imported.added, 'added'], [imported.replaced, 'replaced'], [imported.removed, 'removed']].filter(([count]) => count).map(([count, what]) => `${count} ${what}`);
+    toast.show(counts.length ? `Imported: ${counts.join(', ')}. Save to apply.` : 'Nothing changed: no server has a name set to null.', { variant: counts.length ? 'success' : 'default' });
+  };
   const problems = attempted && Object.keys(result.errors).length;
 
   return <View style={{ gap: layout.compact ? 16 : 24 }}>
@@ -142,6 +153,15 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
       <SettingsCard>
         <SettingsSelect label="Start from" value={preset} options={presets.map(item => ({ label: item.label, value: item.id }))} onValueChange={setPreset} />
         <SettingsAction label="Add the server" hint="Every field can be changed afterwards. Save to apply it." actionLabel="Add" onPress={() => edit(servers => [...servers, presetDraft(preset, servers)])} />
+      </SettingsCard>
+    </SettingsSection>
+    <SettingsSection title="Import JSON">
+      <SettingsCard>
+        <Block label="Servers as JSON" hint={IMPORT} error={importError} s={s}>
+          <TextInput accessibilityLabel="Servers as JSON" style={[s.input, s.code]} value={pasted} multiline autoCapitalize="none" autoCorrect={false} placeholder={'{ "servers": { … } }'}
+            onChangeText={text => { setPasted(text); setImportError(undefined); }} />
+        </Block>
+        <SettingsAction label="Merge into the servers above" hint="Save afterwards to apply them." actionLabel="Import" disabled={!pasted.trim()} onPress={importJson} />
       </SettingsCard>
     </SettingsSection>
   </View>;

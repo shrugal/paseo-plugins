@@ -1,4 +1,4 @@
-import { defaultServers, type DefaultServers, type Profile } from '../shared/settings.ts';
+import { CONFIG_FILE, defaultServers, workspaceConfig, type DefaultServers, type Profile } from '../shared/settings.ts';
 
 // The settings screen edits a draft: rows keep stable keys while their text changes.
 export type Row = { key: string; value: string };
@@ -85,6 +85,29 @@ export function fromDrafts(drafts: ServerDraft[]): { values?: DefaultServers; er
   const parsed = defaultServers.schema.safeParse({ servers });
   if (!parsed.success) return { errors: { form: parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('\n') } };
   return { values: parsed.data, errors };
+}
+
+// Pasted servers in the shape of .paseo/lsp.json merge by name, as a workspace file does: a server replaces the
+// draft of the same name in its place, null removes it, and other names are added at the end.
+export type Imported = { drafts: ServerDraft[]; added: number; replaced: number; removed: number };
+export function importDrafts(text: string, drafts: ServerDraft[]): Imported | { error: string } {
+  if (!text.trim()) return { error: 'Paste the JSON to import.' };
+  let value: unknown;
+  try { value = JSON.parse(text); }
+  catch (error) { return { error: `This is not valid JSON: ${error instanceof Error ? error.message : String(error)}` }; }
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || !('servers' in value)) return { error: `Use the format of ${CONFIG_FILE}: { "servers": { "name": { … } } }.` };
+  const parsed = workspaceConfig.safeParse(value);
+  if (!parsed.success) return { error: parsed.error.issues.map(issue => `${issue.path.join('.') || 'JSON'}: ${issue.message}`).join('\n') };
+  const entries = Object.entries(parsed.data.servers);
+  if (!entries.length) return { error: 'The JSON has no servers to import.' };
+  let next = drafts, added = 0, replaced = 0, removed = 0;
+  for (const [name, server] of entries) {
+    const index = next.findIndex(draft => draft.name.trim() === name.trim());
+    if (!server) { if (index >= 0) { next = next.filter((_, at) => at !== index); removed++; } continue; }
+    if (index < 0) { next = [...next, serverDraft(name, server)]; added++; }
+    else { next = next.map((draft, at) => at === index ? serverDraft(name, server) : draft); replaced++; }
+  }
+  return { drafts: next, added, replaced, removed };
 }
 
 // The same shape as .paseo/lsp.json, without fields that only repeat their defaults.
