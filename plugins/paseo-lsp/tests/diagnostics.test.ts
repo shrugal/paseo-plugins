@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { Languages } from '../server/languages.ts';
 
@@ -13,7 +14,7 @@ for (const extension of ['py', 'ts']) test(`${extension} diagnostics, hover and 
   const python = extension === 'py';
   try {
     await mkdir(join(root, '.paseo'));
-    const cli = fileURLToPath(new URL(python ? '../node_modules/basedpyright/langserver.index.js' : '../node_modules/typescript-language-server/lib/cli.mjs', import.meta.url));
+    const cli = createRequire(import.meta.url).resolve(python ? 'basedpyright/langserver.index.js' : 'typescript-language-server/lib/cli.mjs');
     await writeFile(join(root, '.paseo/lsp.json'), JSON.stringify({ servers: { test: { command: process.execPath, args: [cli, '--stdio'], languages: { [extension]: python ? 'python' : 'typescript' }, initializationOptions: { tsserver: { useSyntaxServer: 'never' } } } } }));
     await writeFile(join(root, path), python ? 'value: int = 1\n' : 'const value: number = 1;\n');
     const buffers = [{ path, text: python ? 'value: int = "wrong"\n' : 'const value: number = "wrong";\n' }];

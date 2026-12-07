@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { pathToFileURL, fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { Languages } from '../server/languages.ts';
 import { renameFiles } from '../server/rename.ts';
 import { renameChanges, renameDiff } from '../client/rename.ts';
@@ -58,8 +58,7 @@ for (const python of [false, true]) test(`real ${python ? 'Python' : 'TypeScript
   try {
     const { mkdir } = await import('node:fs/promises');
     await mkdir(root + '/.paseo');
-    const modules = fileURLToPath(new URL('../node_modules/', import.meta.url));
-    await writeFile(root + '/.paseo/lsp.json', JSON.stringify({ servers: { test: { command: process.execPath, args: [resolve(modules, python ? 'basedpyright/langserver.index.js' : 'typescript-language-server/lib/cli.mjs'), '--stdio'], languages: { [ext]: python ? 'python' : 'typescript' }, initializationOptions: { tsserver: { useSyntaxServer: 'never' } } } } }));
+    await writeFile(root + '/.paseo/lsp.json', JSON.stringify({ servers: { test: { command: process.execPath, args: [createRequire(import.meta.url).resolve(python ? 'basedpyright/langserver.index.js' : 'typescript-language-server/lib/cli.mjs'), '--stdio'], languages: { [ext]: python ? 'python' : 'typescript' }, initializationOptions: { tsserver: { useSyntaxServer: 'never' } } } } }));
     await writeFile(root + (python ? '/pyrightconfig.json' : '/tsconfig.json'), JSON.stringify({ include: [python ? '*.py' : '*.ts'] }));
     for (const buffer of buffers) await writeFile(root + '/' + buffer.path, buffer.text);
     buffers[1].text += python ? 'another = greet("unsaved")\n' : 'const another = greet("unsaved");\n';

@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL, URL } from 'node:url';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { contained, checkedText } from '../server/files.ts';
 import { Languages, targets } from '../server/languages.ts';
 import { positionOffset, MAX_BYTES } from '../shared/contracts.ts';
 
-const plugin = fileURLToPath(new URL('../', import.meta.url));
-const config = { languages: { ts: 'typescript' }, initializationOptions: { tsserver: { useSyntaxServer: 'never' } }, command: process.execPath, args: [resolve(plugin, 'node_modules/typescript-language-server/lib/cli.mjs'), '--stdio'] };
+const config = { languages: { ts: 'typescript' }, initializationOptions: { tsserver: { useSyntaxServer: 'never' } }, command: process.execPath, args: [createRequire(import.meta.url).resolve('typescript-language-server/lib/cli.mjs'), '--stdio'] };
 async function writeConfig(root: string, servers: unknown) {
   await mkdir(join(root, '.paseo'), { recursive: true });
   await writeFile(join(root, '.paseo/lsp.json'), JSON.stringify({ servers }));
@@ -111,7 +111,7 @@ test('basedpyright resolves Python definitions/usages and unsaved cross-file sym
     await writeFile(join(root, 'pyrightconfig.json'), JSON.stringify({ include: ['*.py'], typeCheckingMode: 'off' }));
     await writeFile(join(root, 'symbol.py'), 'def greet(name: str) -> str:\n    return name\n');
     await writeFile(join(root, 'usage.py'), 'from symbol import greet\nmessage = greet("world")\n');
-    const config = { languages: { py: 'python', pyi: 'python' }, command: process.execPath, args: [resolve(plugin, 'node_modules/basedpyright/langserver.index.js'), '--stdio'] };
+    const config = { languages: { py: 'python', pyi: 'python' }, command: process.execPath, args: [createRequire(import.meta.url).resolve('basedpyright/langserver.index.js'), '--stdio'] };
     await writeConfig(root, { python: config });
     const buffers = await Promise.all(['symbol.py', 'usage.py'].map(async path => ({ path, text: (await read(root, path)).text })));
     const definition = await languages.lookup(root, 'python', 'usage.py', buffers, { line: 1, character: 12 }, 'definition');
