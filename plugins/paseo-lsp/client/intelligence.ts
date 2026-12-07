@@ -7,6 +7,7 @@ import { nativeEditors, editorBuffers, type Binding } from './native.ts';
 import { positionOffset, type Diagnostic, type EditorApi, type Signature, type TooltipBlock } from '../shared/contracts.ts';
 
 export type IntelligenceColors = Pick<PluginTheme['colors'], 'border' | 'surface0' | 'foreground' | 'accent'>;
+type Link = { binding: Binding; doc: EditorView['state']['doc']; from: number; to: number; found: boolean };
 type RecordState = { binding: Binding; doc: EditorView['state']['doc']; changed: number; checked: number; pending: boolean; error?: string; diagnostics: Diagnostic[] };
 
 // Browser highlights style rendered text without adding a second CodeMirror runtime to the host state.
@@ -23,6 +24,8 @@ export class Intelligence {
   private signatureContext?: { binding: Binding; doc: EditorView['state']['doc']; head: number; changed: number; requested: boolean };
   private signaturePending = false;
   private workspaces = new Set<string>();
+  private pointer?: { x: number; y: number; target: EventTarget | null };
+  private link?: Link;
   private timer: ReturnType<typeof setInterval>;
   private observer: MutationObserver;
   constructor(private api: EditorApi, private hostId: string, private editorId: string, colors: IntelligenceColors, private notify: (message: string, error?: boolean) => void) {
@@ -32,14 +35,18 @@ export class Intelligence {
     document.body.append(this.tooltip); this.update(api, colors, notify); this.hide();
     document.addEventListener('mousemove', this.mouse, true);
     document.addEventListener('keydown', this.key, true);
+    document.addEventListener('keyup', this.keyUp, true);
     document.addEventListener('scroll', this.scroll, true);
+    window.addEventListener('blur', this.clearLink);
     this.observer = new MutationObserver(() => { if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.paint(); }); });
     this.observer.observe(document.body, { childList: true, subtree: true });
     this.timer = setInterval(() => this.tick(), 250); this.tick();
   }
   update(api: EditorApi, colors: IntelligenceColors, notify: (message: string, error?: boolean) => void) {
     this.api = api; this.notify = notify;
-    this.style.textContent = [1, 2, 3, 4].map(severity => `::highlight(${this.id}-${severity}) { text-decoration: underline wavy ${severity === 1 ? '#ed6666' : severity === 2 ? '#d6a642' : colors.accent}; text-underline-offset: 3px; }`).join('\n') + `
+    this.style.textContent = `::highlight(${this.id}-link) { text-decoration: underline; text-underline-offset: 3px; }
+[data-testid="file-source-editor"][data-lsp-link] .cm-content { cursor: pointer; }
+` + [1, 2, 3, 4].map(severity => `::highlight(${this.id}-${severity}) { text-decoration: underline wavy ${severity === 1 ? '#ed6666' : severity === 2 ? '#d6a642' : colors.accent}; text-underline-offset: 3px; }`).join('\n') + `
 [data-testid="file-source-editor"] .cm-tooltip-autocomplete {background:${colors.surface0};color:${colors.foreground};border-color:${colors.border}}
 [data-testid="file-source-editor"] .cm-tooltip-autocomplete > ul > li[aria-selected="true"] {background:${colors.accent};color:${colors.surface0}}
 #${this.id} code {font:inherit}
@@ -67,6 +74,7 @@ export class Intelligence {
   private hide() { this.hoverRequest++; clearTimeout(this.hoverTimer); this.tooltip.style.display = 'none'; }
   private key = (event: KeyboardEvent) => {
     this.hide();
+    if (event.key === 'Control' || event.key === 'Meta') this.updateLink(); else this.clearLink();
     if (event.ctrlKey && event.shiftKey && event.code === 'Space' && !event.altKey && !event.metaKey) {
       const binding = nativeEditors(this.hostId).find(item => item.element.contains(event.target as Node));
       if (binding) {
@@ -75,13 +83,61 @@ export class Intelligence {
       }
     }
   };
+  private keyUp = (event: KeyboardEvent) => { if (event.key === 'Control' || event.key === 'Meta') this.clearLink(); };
+  // Ctrl/Cmd+hover underlines the word under the pointer once a definition resolves, like a link that Ctrl/Cmd+click follows.
+  private updateLink() {
+    const pointer = this.pointer;
+    const binding = pointer && nativeEditors(this.hostId).find(item => item.element.contains(pointer.target as Node));
+    const offset = binding?.view.posAtCoords({ x: pointer!.x, y: pointer!.y });
+    const word = binding && offset != null ? binding.view.state.wordAt(offset) : null;
+    const start = word && binding!.view.coordsAtPos(word.from, 1), end = word && binding!.view.coordsAtPos(word.to, -1);
+    // posAtCoords snaps to the nearest text, so require the pointer to be over the word itself.
+    if (!binding || !word || !start || !end || pointer!.x < start.left || pointer!.x > end.right || pointer!.y < start.top || pointer!.y > end.bottom) { this.clearLink(); return; }
+    const doc = binding.view.state.doc;
+    if (this.link?.binding.view === binding.view && this.link.doc === doc && this.link.from === word.from && this.link.to === word.to) return;
+    this.clearLink();
+    const link: Link = { binding, doc, from: word.from, to: word.to, found: false };
+    this.link = link;
+    void this.resolveLink(link);
+  }
+  private async resolveLink(link: Link) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (this.stopped || this.link !== link) return;
+    const { binding, doc, from } = link;
+    const siblings = nativeEditors(this.hostId, binding.pane.workspaceId), docs = siblings.map(item => item.view.state.doc);
+    try {
+      const line = doc.lineAt(from);
+      this.workspaces.add(binding.pane.workspaceId);
+      const response = await this.api.lookup({ kind: 'definition', workspaceId: binding.pane.workspaceId, editorId: this.editorId, path: binding.path, buffers: editorBuffers(binding, siblings), position: { line: line.number - 1, character: from - line.from } });
+      if (this.stopped || this.link !== link || binding.view.state.doc !== doc || siblings.some((item, index) => item.view.state.doc !== docs[index]) || !response.targets.length) return;
+      link.found = true; binding.element.dataset.lspLink = ''; this.paintLink();
+    } catch { /* A symbol without a definition simply stays plain. */ }
+  }
+  private clearLink = () => {
+    if (!this.link) return;
+    delete this.link.binding.element.dataset.lspLink; this.link = undefined; CSS.highlights?.delete(`${this.id}-link`);
+  };
+  private paintLink() {
+    if (this.stopped || !CSS.highlights || typeof Highlight === 'undefined') return;
+    const link = this.link;
+    if (link && (!link.binding.element.isConnected || link.binding.view.state.doc !== link.doc)) { this.clearLink(); return; }
+    if (!link?.found) { CSS.highlights.delete(`${this.id}-link`); return; }
+    try {
+      const a = link.binding.view.domAtPos(link.from), b = link.binding.view.domAtPos(link.to);
+      const range = document.createRange(); range.setStart(a.node, a.offset); range.setEnd(b.node, b.offset);
+      CSS.highlights.set(`${this.id}-link`, new Highlight(range));
+    } catch { CSS.highlights.delete(`${this.id}-link`); }
+  }
   private scroll = (event: Event) => {
     if (event.target !== document && ![...this.records.values()].some(({ binding }) => event.target instanceof Node && (binding.element.contains(event.target) || event.target.contains(binding.element)))) return;
-    this.hide(); this.paint();
+    this.hide(); this.clearLink(); this.paint();
   };
   private mouse = (event: MouseEvent) => {
     if (this.tooltip.contains(event.target as Node)) return;
     this.hide();
+    this.pointer = { x: event.clientX, y: event.clientY, target: event.target };
+    if (event.ctrlKey || event.metaKey) { this.updateLink(); return; }
+    this.clearLink();
     const binding = nativeEditors(this.hostId).find(item => item.element.contains(event.target as Node));
     const record = binding && this.records.get(binding.view);
     if (!binding || !record || record.doc !== binding.view.state.doc) return;
@@ -221,10 +277,12 @@ export class Intelligence {
       }
     }
     highlights.forEach((highlight, index) => CSS.highlights.set(`${this.id}-${index + 1}`, highlight));
+    this.paintLink();
   }
   async dispose() {
     this.stopped = true; clearInterval(this.timer); this.observer.disconnect(); cancelAnimationFrame(this.frame); this.hide(); this.completions.dispose();
-    document.removeEventListener('mousemove', this.mouse, true); document.removeEventListener('keydown', this.key, true); document.removeEventListener('scroll', this.scroll, true);
+    this.clearLink();
+    document.removeEventListener('mousemove', this.mouse, true); document.removeEventListener('keydown', this.key, true); document.removeEventListener('keyup', this.keyUp, true); document.removeEventListener('scroll', this.scroll, true); window.removeEventListener('blur', this.clearLink);
     this.style.remove(); this.tooltip.remove(); for (let i = 1; i <= 4; i++) CSS.highlights?.delete(`${this.id}-${i}`);
     await Promise.all([...this.workspaces].map(workspaceId => this.api.release({ workspaceId, editorId: this.editorId }).catch(() => {})));
   }
