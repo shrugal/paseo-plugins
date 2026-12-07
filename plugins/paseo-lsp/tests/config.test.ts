@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readConfig, selectServer } from '../server/config.ts';
-import { Languages } from '../server/languages.ts';
+import { Languages, configurationSection } from '../server/languages.ts';
 
 const base = { command: process.execPath, languages: { py: 'python' } };
 async function fixture() {
@@ -92,5 +92,39 @@ test('scoped process CWD/root, buffer isolation, workspace targets and saved con
     await rm(join(f.root, '.paseo/lsp.json'));
     await assert.rejects(lookup('main.py'), /Missing/);
     assert.throws(() => process.kill(restoredPid, 0));
+  } finally { await languages.dispose(); await f.cleanup(); }
+});
+
+test('server settings answer configuration sections from nested objects and dotted keys', () => {
+  const settings = { python: { analysis: { typeCheckingMode: 'strict' } }, 'python.analysis.extraPaths': ['src'], 'basedpyright.analysis': { inlayHints: { variableTypes: false } }, editor: 1 };
+  assert.deepEqual({ ...configurationSection(settings, 'python.analysis') as object }, { typeCheckingMode: 'strict', extraPaths: ['src'] });
+  assert.equal(configurationSection(settings, 'basedpyright.analysis.inlayHints.variableTypes'), false);
+  assert.equal(configurationSection(settings, 'editor'), 1);
+  assert.equal(configurationSection(settings, 'editor.tabSize'), null);
+  assert.equal(configurationSection(settings, 'missing'), null);
+  assert.equal(configurationSection(undefined, 'python'), null);
+  assert.deepEqual(Object.keys(configurationSection(settings) as object), ['python', 'basedpyright', 'editor']);
+  assert.equal(configurationSection({ '__proto__.polluted': true }, '__proto__.polluted'), true);
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});
+
+test('server settings are pulled through workspace/configuration and pushed after initialization', async () => {
+  const f = await fixture();
+  const languages = new Languages();
+  const trace = join(f.root, 'trace');
+  const args = [fileURLToPath(new URL('./recording-server.mjs', import.meta.url)), trace];
+  const events = async () => (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  try {
+    const initializationOptions = { configuration: [{ section: 'python.analysis' }, { section: 'python.missing' }, {}] };
+    await f.save({ root: { ...base, args, initializationOptions, settings: { 'python.analysis.typeCheckingMode': 'strict' } } });
+    await languages.lookup(f.root, 'editor', 'main.py', [{ path: 'main.py', text: 'x = 1\n' }], { line: 0, character: 0 }, 'definition');
+    const log = await events();
+    assert.deepEqual(log.find(e => e.event === 'didChangeConfiguration')?.params, { settings: { python: { analysis: { typeCheckingMode: 'strict' } } } });
+    assert.deepEqual(log.find(e => e.event === 'configuration')?.result, [{ typeCheckingMode: 'strict' }, null, { python: { analysis: { typeCheckingMode: 'strict' } } }]);
+    await f.save({ root: { ...base, args, initializationOptions } });
+    await languages.lookup(f.root, 'editor', 'main.py', [{ path: 'main.py', text: 'x = 1\n' }], { line: 0, character: 0 }, 'definition');
+    const restarted = (await events()).filter(e => e.event === 'configuration');
+    assert.equal(restarted.length, 2, 'Changing settings must restart the session');
+    assert.deepEqual(restarted[1].result, [null, null, null]);
   } finally { await languages.dispose(); await f.cleanup(); }
 });

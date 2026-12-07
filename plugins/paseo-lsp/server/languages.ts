@@ -23,6 +23,32 @@ export function completionItems(value: unknown) {
     return [{ label: item.data.label, insertText: item.data.textEdit?.newText ?? item.data.insertText ?? item.data.label, range: item.data.textEdit?.range, detail: item.data.detail }];
   }).slice(0, 500);
 }
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
+// Settings may nest sections ({ "python": { "analysis": {} } }) or use VS Code's dotted keys ("python.analysis.x"); both merge into one tree.
+function settingsTree(settings: Record<string, unknown>) {
+  const tree: Record<string, unknown> = Object.create(null);
+  const merge = (target: Record<string, unknown>, source: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(source)) target[key] = isRecord(value) && isRecord(target[key]) ? merge(target[key] as Record<string, unknown>, value) : value;
+    return target;
+  };
+  for (const [key, value] of Object.entries(settings)) {
+    const path = key.split('.'), last = path.pop()!;
+    let target = tree;
+    for (const part of path) target = isRecord(target[part]) ? target[part] as Record<string, unknown> : (target[part] = Object.create(null)) as Record<string, unknown>;
+    const next = isRecord(value) ? settingsTree(value) : value;
+    target[last] = isRecord(next) && isRecord(target[last]) ? merge(target[last] as Record<string, unknown>, next) : next;
+  }
+  return tree;
+}
+export function configurationSection(settings: Record<string, unknown> | undefined, section?: string): unknown {
+  if (!settings) return null;
+  let value: unknown = settingsTree(settings);
+  for (const key of section ? section.split('.') : []) {
+    if (!isRecord(value) || !Object.hasOwn(value, key)) return null;
+    value = value[key];
+  }
+  return value ?? null;
+}
 const location = z.object({ uri: z.string(), range });
 const link = z.object({ targetUri: z.string(), targetRange: range, targetSelectionRange: range });
 const locations = z.union([z.null(), location, z.array(z.union([location, link]))]);
@@ -79,7 +105,7 @@ class Session {
       if (report.success && this.documents.has(report.data.uri)) this.diagnostics.set(report.data.uri, { version: report.data.version, items: report.data.diagnostics });
     });
     this.connection.onRequest((method, params: unknown) => {
-      if (method === 'workspace/configuration') return z.object({ items: z.array(z.unknown()) }).parse(params).items.map(() => null);
+      if (method === 'workspace/configuration') return z.object({ items: z.array(z.object({ section: z.string().optional() }).passthrough()) }).parse(params).items.map(item => configurationSection(config.settings, item.section));
       if (method === 'workspace/workspaceFolders') return [{ uri: pathToFileURL(root).href, name: root }];
       if (method === 'workspace/diagnostic/refresh') return null;
       if (method === 'window/workDoneProgress/create') return null;
@@ -92,11 +118,13 @@ class Session {
       const response = initialization.parse(await connection.sendRequest('initialize', {
         processId: process.pid, rootUri: pathToFileURL(root).href,
         workspaceFolders: [{ uri: pathToFileURL(root).href, name: root }],
-        capabilities: { general: { positionEncodings: ['utf-16'] }, workspace: { configuration: true, workspaceFolders: true, workspaceEdit: { documentChanges: true } }, window: { workDoneProgress: true }, textDocument: { definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true }, hover: { contentFormat: ['markdown', 'plaintext'] }, signatureHelp: { contextSupport: true, signatureInformation: { documentationFormat: ['plaintext', 'markdown'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } }, publishDiagnostics: { versionSupport: true }, diagnostic: { dynamicRegistration: false } } },
+        capabilities: { general: { positionEncodings: ['utf-16'] }, workspace: { configuration: true, didChangeConfiguration: { dynamicRegistration: false }, workspaceFolders: true, workspaceEdit: { documentChanges: true } }, window: { workDoneProgress: true }, textDocument: { definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true }, hover: { contentFormat: ['markdown', 'plaintext'] }, signatureHelp: { contextSupport: true, signatureInformation: { documentationFormat: ['plaintext', 'markdown'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } }, publishDiagnostics: { versionSupport: true }, diagnostic: { dynamicRegistration: false } } },
         initializationOptions: config.initializationOptions,
       }));
       if (response.capabilities.positionEncoding && response.capabilities.positionEncoding !== 'utf-16') throw new Error('Language server selected an unsupported position encoding. UTF-16 is required.');
       await connection.sendNotification('initialized', {});
+      // Servers that pull settings ask through workspace/configuration; this notifies the ones that only accept pushed settings.
+      if (config.settings) await connection.sendNotification('workspace/didChangeConfiguration', { settings: configurationSection(config.settings) });
       return response.capabilities;
     })();
     void this.ready.catch(() => {});

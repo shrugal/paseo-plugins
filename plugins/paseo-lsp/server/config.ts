@@ -10,6 +10,7 @@ export const profile = z.object({
   args: z.array(z.string()).default([]),
   languages: z.record(z.string().regex(/^[a-z0-9]+$/), z.string().min(1)).refine(value => Object.keys(value).length > 0, 'Map at least one file extension to a language ID.'),
   initializationOptions: z.record(z.string(), z.unknown()).optional(),
+  settings: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 export type Profile = z.output<typeof profile>;
 export type ScopedServer = Profile & { name: string; root: string; scope: string };

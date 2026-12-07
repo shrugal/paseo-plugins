@@ -18,7 +18,8 @@ Requires Paseo 0.11.2 or later and language servers installed on the daemon host
     "python": {
       "command": "basedpyright-langserver",
       "args": ["--stdio"],
-      "languages": { "py": "python", "pyi": "python" }
+      "languages": { "py": "python", "pyi": "python" },
+      "settings": { "basedpyright.analysis.typeCheckingMode": "standard" }
     },
     "backend-python": {
       "path": "backend",
@@ -35,6 +36,8 @@ Requires Paseo 0.11.2 or later and language servers installed on the daemon host
   }
 }
 ```
+
+`initializationOptions` go to the server's `initialize` request. `settings` answer the server's `workspace/configuration` requests and are also sent once with `workspace/didChangeConfiguration` after startup. Write them as nested sections or as VS Code-style dotted keys, as in the example; both merge into one tree. Each server reads its own keys, as documented by that server.
 
 Omit `path` to cover the workspace root. A specified path must be an existing directory inside the workspace. For each extension, the deepest matching directory wins: `backend` covers its descendants but not `backend-other`. Multiple servers for the same language are supported; overlapping extension mappings at the same canonical directory are rejected. Each process launches with its scoped directory as **CWD**, LSP `rootUri`, and workspace folder. Relative executable paths and arguments are interpreted from that directory. Unsaved buffers are sent only to their winning profile; returned targets can still point anywhere inside the workspace.
 

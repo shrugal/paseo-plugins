@@ -10,12 +10,19 @@ connection.onRequest('initialize', params => {
   record({ event: 'initialize', cwd: process.cwd(), params });
   return { capabilities: { definitionProvider: true, referencesProvider: true, ...(options?.pull ? { diagnosticProvider: {} } : {}) } };
 });
+// Ask for the sections a test lists, as servers that pull settings do, and record pushed settings.
+let configured = Promise.resolve();
+connection.onNotification('initialized', () => {
+  if (options?.configuration) configured = connection.sendRequest('workspace/configuration', { items: options.configuration }).then(result => record({ event: 'configuration', result }));
+});
+connection.onNotification('workspace/didChangeConfiguration', params => record({ event: 'didChangeConfiguration', params }));
 const publish = params => connection.sendNotification('textDocument/publishDiagnostics', { uri: params.textDocument.uri, version: params.textDocument.version + (options?.versionOffset ?? 0), diagnostics: options?.diagnostics ?? [] });
 connection.onNotification('textDocument/didOpen', params => { documents.add(params.textDocument.uri); if (!options?.pull) publish(params); });
 connection.onNotification('textDocument/didChange', params => { if (!options?.pull) publish(params); });
 connection.onRequest('textDocument/diagnostic', () => ({ kind: 'full', items: options?.diagnostics ?? [] }));
 connection.onNotification('textDocument/didClose', params => documents.delete(params.textDocument.uri));
-connection.onRequest('textDocument/definition', params => {
+connection.onRequest('textDocument/definition', async params => {
+  await configured;
   record({ event: 'query', documents: [...documents] });
   return { uri: options?.target ?? params.textDocument.uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } };
 });

@@ -72,3 +72,25 @@ test('pull diagnostics work and pushed diagnostics with old versions are ignored
     assert.equal((await inspect()).diagnostics[0].severity, 2);
   } finally { await languages.dispose(); await rm(root, { recursive: true, force: true }); }
 });
+
+test('settings reach basedpyright through workspace/configuration', { timeout: 30_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'paseo-settings-'));
+  const languages = new Languages();
+  try {
+    await mkdir(join(root, '.paseo'));
+    const cli = createRequire(import.meta.url).resolve('basedpyright/langserver.index.js');
+    const settings = { 'basedpyright.analysis.diagnosticSeverityOverrides': { reportAssignmentType: 'warning' } };
+    await writeFile(join(root, '.paseo/lsp.json'), JSON.stringify({ servers: { test: { command: process.execPath, args: [cli, '--stdio'], languages: { py: 'python' }, settings } } }));
+    await writeFile(join(root, 'example.py'), 'value: int = 1\n');
+    const buffers = [{ path: 'example.py', text: 'value: int = "wrong"\n' }];
+    let response;
+    const deadline = Date.now() + 15_000;
+    do {
+      response = await languages.inspect(root, 'settings', 'example.py', buffers, { line: 0, character: 0 });
+      if (response.diagnostics.length) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    } while (Date.now() < deadline);
+    assert.ok(response.diagnostics.some(item => item.severity === 2 && item.range.start.line === 0), JSON.stringify(response));
+    assert.ok(!response.diagnostics.some(item => item.severity === 1), JSON.stringify(response));
+  } finally { await languages.dispose(); await rm(root, { recursive: true, force: true }); }
+});
