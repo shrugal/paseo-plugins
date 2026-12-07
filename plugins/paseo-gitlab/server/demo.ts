@@ -244,6 +244,19 @@ const discussion = (
   notes: nodes(notesList),
 });
 
+function mrPipelines(iid: string, latest: string) {
+  return nodes(
+    [latest, "FAILED", "CANCELED"].map((status, index) => ({
+      id: `gid://gitlab/Ci::Pipeline/9${5 - index}${iid}`,
+      iid: `9${5 - index}${iid}`,
+      status,
+      ref: `refs/merge-requests/${iid}/head`,
+      createdAt: ago(2 + index * 5),
+      project: null,
+    })),
+  );
+}
+
 function mrDetail(iid: string) {
   const base = {
     id: `gid://gitlab/MergeRequest/${iid}`,
@@ -255,6 +268,8 @@ function mrDetail(iid: string) {
     diffRefs: { baseSha: "a1b2c3d4", headSha: "e5f6a7b8", startSha: "a1b2c3d4" },
     milestone: { title: "Sprint 24" },
     headPipeline: { iid: `95${iid}`, status: "SUCCESS" },
+    mergeCommitSha: null,
+    pipelines: mrPipelines(iid, "SUCCESS"),
   };
   if (iid === "128") {
     return {
@@ -347,6 +362,7 @@ function mrDetail(iid: string) {
       approvedBy: nodes([]),
       awardEmoji: award("", "", []),
       headPipeline: { iid: "95126", status: "FAILED" },
+      pipelines: mrPipelines(iid, "FAILED"),
       author: you,
       assignees: nodes([you]),
       reviewers: nodes([nadia]),
@@ -638,9 +654,10 @@ const job = (
 });
 
 function pipeline(iid: string) {
-  const failed = iid === "95126";
+  const failed = iid === "95126" || iid.startsWith("94");
   const running = iid === "95131";
-  const status = failed ? "FAILED" : running ? "RUNNING" : "SUCCESS";
+  const canceled = iid.startsWith("93");
+  const status = failed ? "FAILED" : running ? "RUNNING" : canceled ? "CANCELED" : "SUCCESS";
   return {
     project: {
       pipeline: {

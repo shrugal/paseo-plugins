@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { htmlToText, safeUrl } from "../client/html/sanitize";
-import { mergeStatusLabel, shortReference, timeAgo } from "../client/ui/format";
+import { fittingCount, mergeStatusLabel, shortReference, timeAgo } from "../client/ui/format";
+import { createHandlers } from "../server/handlers";
 import { fetchImage, uploadApiPath } from "../server/images";
 import { parseJobLog } from "../server/log";
 import { numericId, projectPathOf, toDetail, toLists, toPipeline } from "../server/queries";
@@ -140,6 +141,111 @@ describe("toDetail", () => {
     assert.deepEqual(detail.reviewers, []);
     assert.equal(detail.sourceBranch, null);
     assert.equal(detail.discussions[0]?.notes[0]?.bodyHtml, "<p>hi</p>");
+    assert.deepEqual(detail.pipelines, []);
+  });
+});
+
+const summary = (id: number, iid: number, createdAt: string, ref = "refs/merge-requests/7/head") => ({
+  id: `gid://gitlab/Ci::Pipeline/${id}`,
+  iid: String(iid),
+  status: "SUCCESS",
+  ref,
+  createdAt,
+  project: null,
+});
+
+const mergedMergeRequest = {
+  id: "gid://gitlab/MergeRequest/1",
+  iid: "7",
+  title: "T",
+  state: "merged",
+  webUrl: `${HOST}/g/p/-/merge_requests/7`,
+  reference: "g/p!7",
+  createdAt: "2026-09-01T00:00:00Z",
+  descriptionHtml: null,
+  author: null,
+  targetBranch: "live",
+  mergeCommitSha: "merge-sha",
+  diffRefs: { baseSha: "b", headSha: "head-sha", startSha: "s" },
+  pipelines: {
+    nodes: [
+      summary(806, 497, "2026-09-02T00:00:00Z"),
+      { ...summary(807, 498, "2026-09-03T00:00:00Z"), project: { fullPath: "fork/p" } },
+    ],
+  },
+};
+
+describe("merge request pipelines", () => {
+  it("numbers pipelines by their id, puts the merge pipeline first, then the newest", () => {
+    const detail = toDetail(
+      "mr",
+      mergedMergeRequest,
+      "me",
+      summary(808, 499, "2026-09-04T00:00:00Z", "live"),
+    );
+    assert.deepEqual(
+      detail.pipelines.map((pipeline) => [
+        pipeline.number,
+        pipeline.iid,
+        pipeline.merge,
+        pipeline.projectPath,
+      ]),
+      [
+        ["808", "499", true, "g/p"],
+        ["807", "498", false, "fork/p"],
+        ["806", "497", false, "g/p"],
+      ],
+    );
+  });
+
+  it("looks the merge pipeline up on the target branch at the merge commit", async () => {
+    const operations: { name: string; variables: Record<string, unknown> }[] = [];
+    let state = "merged";
+    const fetchImpl = (async (url: string, init?: { body?: string }) => {
+      if (url.endsWith("/api/v4/user")) {
+        return Response.json({ username: "me" });
+      }
+      const body = JSON.parse(init?.body ?? "{}") as { query: string; variables: Record<string, unknown> };
+      const name = body.query.match(/query\s+(\w+)/)?.[1] ?? "?";
+      operations.push({ name, variables: body.variables });
+      return Response.json({
+        data:
+          name === "PaseoGitLabMergePipeline"
+            ? { project: { pipelines: { nodes: [summary(808, 499, "2026-09-04T00:00:00Z", "live")] } } }
+            : { project: { mergeRequest: { ...mergedMergeRequest, state } } },
+      });
+    }) as unknown as typeof fetch;
+    const handlers = createHandlers({
+      secrets: { read: async () => "token", write: async () => {}, remove: async () => {} },
+      fetch: fetchImpl,
+      readHost: () => HOST,
+      writeHost() {},
+      clearHost() {},
+    });
+    const detail = await handlers.detail({ kind: "mr", projectPath: "g/p", iid: "7" });
+    assert.deepEqual(operations[1], {
+      name: "PaseoGitLabMergePipeline",
+      variables: { path: "g/p", ref: "live", sha: "merge-sha" },
+    });
+    assert.equal(detail.pipelines[0]?.number, "808");
+    assert.equal(detail.pipelines[0]?.merge, true);
+
+    operations.length = 0;
+    state = "opened";
+    await handlers.detail({ kind: "mr", projectPath: "g/p", iid: "7" });
+    assert.deepEqual(
+      operations.map((operation) => operation.name),
+      ["PaseoGitLabMergeRequest"],
+    );
+  });
+});
+
+describe("fittingCount", () => {
+  it("counts the chips that fit, with gaps between them", () => {
+    assert.equal(fittingCount([100, 100, 100], 250, 10), 2);
+    assert.equal(fittingCount([100, 100, 100], 320, 10), 3);
+    assert.equal(fittingCount([100, undefined, 100], 1000, 10), 1);
+    assert.equal(fittingCount([300], 0, 10), 0);
   });
 });
 
@@ -290,6 +396,9 @@ describe("toPipeline", () => {
                     cancelable: false,
                     playable: false,
                     webPath: "/g/p/-/jobs/11",
+                    artifacts: {
+                      nodes: [{ name: "report", fileType: "ARCHIVE", size: "2048", downloadPath: "/a" }],
+                    },
                     downstreamPipeline: null,
                   },
                   {
@@ -321,6 +430,8 @@ describe("toPipeline", () => {
       iid: "3",
       status: "SUCCESS",
     });
+    assert.equal(pipeline.number, "5");
+    assert.equal(pipeline.stages[0]?.jobs[0]?.artifacts[0]?.size, 2048);
     assert.equal(numericId("gid://gitlab/Ci::Build/1042565"), "1042565");
   });
 });

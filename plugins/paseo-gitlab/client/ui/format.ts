@@ -110,3 +110,19 @@ export function formatSize(bytes: number): string {
   const kilobytes = bytes / 1024;
   return kilobytes < 1024 ? `${Math.round(kilobytes)} KB` : `${(kilobytes / 1024).toFixed(1)} MB`;
 }
+
+export function fittingCount(widths: (number | undefined)[], available: number, gap: number): number {
+  let used = 0;
+  let count = 0;
+  for (const width of widths) {
+    if (width === undefined) {
+      break;
+    }
+    used += (count > 0 ? gap : 0) + width;
+    if (used > available + 0.5) {
+      break;
+    }
+    count += 1;
+  }
+  return count;
+}

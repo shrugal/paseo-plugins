@@ -106,6 +106,6 @@ export function conflictPrompt(detail: Detail): string {
 }
 
 export function jobPrompt(jobName: string, jobUrl: string, pipeline: Pipeline | null, log: JobLog): string {
-  const where = pipeline ? ` in pipeline #${pipeline.iid} on ${pipeline.ref}` : "";
+  const where = pipeline ? ` in pipeline #${pipeline.number} on ${pipeline.ref}` : "";
   return `Please find out why the job "${jobName}"${where} failed and fix it.\n${jobUrl}\n\nLast lines of its log:\n\`\`\`\n${logTail(log, 200)}\n\`\`\``;
 }

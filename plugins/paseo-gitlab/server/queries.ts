@@ -12,6 +12,7 @@ import type {
   Lists,
   Person,
   Pipeline,
+  PipelineSummary,
   Reaction,
   Todo,
 } from "../shared/contract";
@@ -21,6 +22,10 @@ const LABELS = "labels { nodes { title color textColor } }";
 const LABELS_WITH_ID = "labels { nodes { id title color textColor } }";
 
 const PEOPLE = `author { ${PERSON} } assignees { nodes { ${PERSON} } }`;
+
+const PIPELINE_SUMMARY = "id iid status ref createdAt project { fullPath }";
+
+export const MR_PIPELINE_LIMIT = 10;
 
 const MR_ROW = `
   iid title webUrl reference(full: true) updatedAt userNotesCount draft detailedMergeStatus
@@ -106,6 +111,8 @@ query PaseoGitLabMergeRequest($path: ID!, $iid: String!) {
       mergeable conflicts autoMergeEnabled availableAutoMergeStrategies shouldBeRebased rebaseInProgress
       awardEmoji { nodes { name emoji user { username } } }
       headPipeline { iid status }
+      mergeCommitSha
+      pipelines(first: ${MR_PIPELINE_LIMIT}) { nodes { ${PIPELINE_SUMMARY} } }
       author { ${PERSON} }
       assignees { nodes { ${PERSON} } }
       reviewers { nodes { ${PERSON} } }
@@ -121,6 +128,13 @@ mutation PaseoGitLabCreateNote($noteableId: NoteableID!, $body: String!, $discus
   createNote(input: { noteableId: $noteableId, body: $body, discussionId: $discussionId }) {
     note { id }
     errors
+  }
+}`;
+
+export const MERGE_PIPELINE_QUERY = `
+query PaseoGitLabMergePipeline($path: ID!, $ref: String!, $sha: String!) {
+  project(fullPath: $path) {
+    pipelines(ref: $ref, sha: $sha, first: 1) { nodes { ${PIPELINE_SUMMARY} } }
   }
 }`;
 
@@ -309,7 +323,12 @@ interface RawJob {
   cancelable: boolean;
   playable: boolean;
   webPath: string | null;
-  artifacts?: Nodes<{ name: string; fileType: string; size: number | null; downloadPath: string | null }>;
+  artifacts?: Nodes<{
+    name: string;
+    fileType: string;
+    size: number | string | null;
+    downloadPath: string | null;
+  }>;
   downstreamPipeline: { iid: string; status: string; project: { fullPath: string } | null } | null;
 }
 
@@ -409,6 +428,8 @@ export interface RawDetail {
   detailedMergeStatus?: string | null;
   approved?: boolean | null;
   headPipeline?: { iid?: string; status: string } | null;
+  mergeCommitSha?: string | null;
+  pipelines?: Nodes<RawPipelineSummary>;
   author: Person | null;
   assignees?: Nodes<Person>;
   reviewers?: Nodes<Person>;
@@ -423,6 +444,19 @@ export interface RawIssueDetail {
 
 export interface RawMergeRequestDetail {
   project: { mergeRequest: RawDetail | null } | null;
+}
+
+export interface RawPipelineSummary {
+  id: string;
+  iid: string;
+  status: string;
+  ref: string | null;
+  createdAt: string;
+  project: { fullPath: string } | null;
+}
+
+export interface RawMergePipeline {
+  project: { pipelines: Nodes<RawPipelineSummary> } | null;
 }
 
 function nodes<T>(connection: Nodes<T>): T[] {
@@ -537,7 +571,38 @@ function toDiscussion(raw: RawDiscussion): Discussion {
   };
 }
 
-export function toDetail(kind: ItemKind, raw: RawDetail, viewer: string): Detail {
+function toPipelineSummary(raw: RawPipelineSummary, projectPath: string, merge: boolean): PipelineSummary {
+  return {
+    projectPath: raw.project?.fullPath ?? projectPath,
+    iid: raw.iid,
+    number: numericId(raw.id) ?? raw.iid,
+    status: raw.status,
+    ref: raw.ref ?? "",
+    createdAt: raw.createdAt,
+    merge,
+  };
+}
+
+function toPipelineSummaries(
+  raw: RawDetail,
+  projectPath: string,
+  mergePipeline: RawPipelineSummary | null,
+): PipelineSummary[] {
+  const mergeRequestPipelines = nodes(raw.pipelines)
+    .filter((pipeline) => pipeline.id !== mergePipeline?.id)
+    .map((pipeline) => toPipelineSummary(pipeline, projectPath, false))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return mergePipeline
+    ? [toPipelineSummary(mergePipeline, projectPath, true), ...mergeRequestPipelines]
+    : mergeRequestPipelines;
+}
+
+export function toDetail(
+  kind: ItemKind,
+  raw: RawDetail,
+  viewer: string,
+  mergePipeline: RawPipelineSummary | null = null,
+): Detail {
   return {
     viewer,
     approvedBy: nodes(raw.approvedBy).map((user) => user.username),
@@ -575,6 +640,7 @@ export function toDetail(kind: ItemKind, raw: RawDetail, viewer: string): Detail
     targetBranch: raw.targetBranch ?? null,
     pipelineStatus: raw.headPipeline?.status ?? null,
     pipelineIid: raw.headPipeline?.iid ?? null,
+    pipelines: toPipelineSummaries(raw, projectPathOf(raw.reference), mergePipeline),
     mergeStatus: raw.detailedMergeStatus ?? null,
     approved: raw.approved ?? null,
     discussions: nodes(raw.discussions).map(toDiscussion),
@@ -600,7 +666,7 @@ function toJob(job: RawJob, host: string): Job {
       .map((artifact) => ({
         name: artifact.name,
         fileType: artifact.fileType,
-        size: artifact.size,
+        size: artifact.size == null ? null : Number(artifact.size),
         url: `${host}${artifact.downloadPath}`,
       })),
     downstream:
@@ -623,6 +689,7 @@ export function toPipeline(
     projectPath,
     iid: raw.iid,
     id: raw.id,
+    number: numericId(raw.id) ?? raw.iid,
     status: raw.status,
     statusLabel: raw.detailedStatus?.label ?? null,
     ref: raw.ref ?? "",

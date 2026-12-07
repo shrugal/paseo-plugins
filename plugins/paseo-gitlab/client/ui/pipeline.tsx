@@ -162,7 +162,7 @@ export function PipelineView({
       <View style={styles.row}>
         <IconButton icon="ChevronLeft" label="Back" onPress={onBack} theme={theme} styles={styles} />
         <Text style={styles.muted} numberOfLines={1}>
-          Pipeline #{pipeline.iid}
+          Pipeline #{pipeline.number}
         </Text>
         <View style={styles.spacer} />
         <IconButton

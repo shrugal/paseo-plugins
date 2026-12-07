@@ -27,6 +27,7 @@ import {
   type Note,
   type Person,
   type PipelineRef,
+  type PipelineSummary,
 } from "../../shared/contract";
 import { HtmlBody } from "../html/html-body";
 import { htmlToText } from "../html/sanitize";
@@ -42,12 +43,12 @@ import {
   PersonChip,
   PipelineDot,
 } from "./common";
-import { humanize, mergeStatusLabel, timeAgo } from "./format";
+import { fittingCount, humanize, mergeStatusLabel, timeAgo } from "./format";
 import { SendToAgentButton } from "./agent";
 import { LabelPicker, PeoplePicker } from "./picker";
 import { draftsKey, MergePanel, Reactions, ReviewBar } from "./review";
 import { DETAIL_REFRESH_MS, detailKey, LISTS_KEY } from "./queries";
-import type { Styles } from "./styles";
+import { FONT, type Styles } from "./styles";
 
 export type Ui = { theme: PluginTheme; styles: Styles; host: string; workspaceId: string };
 
@@ -490,6 +491,85 @@ export function Thread({
   );
 }
 
+const PIPELINE_GAP = 12;
+
+function PipelineChip({ pipeline, ui }: { pipeline: PipelineSummary; ui: Ui }) {
+  return (
+    <View style={[ui.styles.row, { gap: 6 }]}>
+      <PipelineDot status={pipeline.status} theme={ui.theme} styles={ui.styles} />
+      <Text style={{ color: ui.theme.colors.accent, fontSize: FONT.sm }}>
+        #{pipeline.number} {humanize(pipeline.status).toLowerCase()}
+      </Text>
+      {pipeline.merge ? <Badge label={pipeline.ref} styles={ui.styles} /> : null}
+    </View>
+  );
+}
+
+function PipelinesRow({
+  pipelines,
+  onOpen,
+  ui,
+}: {
+  pipelines: PipelineSummary[];
+  onOpen: (ref: PipelineRef) => void;
+  ui: Ui;
+}) {
+  const [available, setAvailable] = useState(0);
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const shown = Math.max(
+    1,
+    fittingCount(
+      pipelines.map((pipeline) => widths[pipeline.number]),
+      available,
+      PIPELINE_GAP,
+    ),
+  );
+  return (
+    <View style={[ui.styles.metaRow, { alignItems: "center" }]}>
+      <Text style={ui.styles.metaLabel}>{pipelines.length > 1 ? "Pipelines" : "Pipeline"}</Text>
+      <View
+        style={{ flex: 1, overflow: "hidden" }}
+        onLayout={(event) => setAvailable(event.nativeEvent.layout.width)}
+      >
+        <View style={{ flexDirection: "row", gap: PIPELINE_GAP }}>
+          {pipelines.slice(0, shown).map((pipeline) => (
+            <Pressable
+              key={pipeline.number}
+              accessibilityRole="button"
+              accessibilityLabel={`Open pipeline ${pipeline.number}`}
+              onPress={() => onOpen({ projectPath: pipeline.projectPath, iid: pipeline.iid })}
+              style={({ pressed }) => [{ flexShrink: 0 }, pressed ? ui.styles.listRowPressed : null]}
+            >
+              <PipelineChip pipeline={pipeline} ui={ui} />
+            </Pressable>
+          ))}
+        </View>
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ position: "absolute", top: 0, left: 0, flexDirection: "row", opacity: 0 }}
+        >
+          {pipelines.map((pipeline) => (
+            <View
+              key={pipeline.number}
+              style={{ flexShrink: 0 }}
+              onLayout={(event) => {
+                const width = event.nativeEvent.layout.width;
+                setWidths((current) =>
+                  current[pipeline.number] === width ? current : { ...current, [pipeline.number]: width },
+                );
+              }}
+            >
+              <PipelineChip pipeline={pipeline} ui={ui} />
+            </View>
+          ))}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function EditableRow({
   label,
   value,
@@ -855,22 +935,8 @@ export function ItemDetail({
             {isMr ? (
               <EditableRow label="Status" value={mergeStatusLabel(detail.mergeStatus) ?? "—"} ui={ui} />
             ) : null}
-            {detail.pipelineIid ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Open pipeline ${detail.pipelineIid}`}
-                onPress={() => onOpenPipeline({ projectPath: detail.projectPath, iid: detail.pipelineIid! })}
-                style={({ pressed }) => [ui.styles.metaRow, pressed ? ui.styles.listRowPressed : null]}
-              >
-                <Text style={ui.styles.metaLabel}>Pipeline</Text>
-                <View style={[ui.styles.row, { flex: 1 }]}>
-                  <PipelineDot status={detail.pipelineStatus} theme={ui.theme} styles={ui.styles} />
-                  <Text style={[ui.styles.metaValue, { color: ui.theme.colors.accent }]}>
-                    #{detail.pipelineIid}{" "}
-                    {detail.pipelineStatus ? humanize(detail.pipelineStatus).toLowerCase() : ""} ›
-                  </Text>
-                </View>
-              </Pressable>
+            {detail.pipelines.length > 0 ? (
+              <PipelinesRow pipelines={detail.pipelines} onOpen={onOpenPipeline} ui={ui} />
             ) : null}
             {isMr && detail.state === "opened" && detail.sourceBranch && detail.canComment ? (
               <View style={ui.styles.row}>

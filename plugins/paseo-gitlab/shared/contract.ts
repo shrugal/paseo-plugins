@@ -100,6 +100,16 @@ export const DetailLabelSchema = LabelSchema.extend({ id: z.string() });
 
 export const DiffRefsSchema = z.object({ baseSha: z.string(), headSha: z.string(), startSha: z.string() });
 
+export const PipelineRefSchema = z.object({ projectPath: z.string(), iid: z.string() });
+
+export const PipelineSummarySchema = PipelineRefSchema.extend({
+  number: z.string(),
+  status: z.string(),
+  ref: z.string(),
+  createdAt: z.string(),
+  merge: z.boolean(),
+});
+
 export const DetailSchema = ItemRefSchema.extend({
   id: z.string(),
   canEdit: z.boolean(),
@@ -122,6 +132,7 @@ export const DetailSchema = ItemRefSchema.extend({
   targetBranch: z.string().nullable(),
   pipelineStatus: z.string().nullable(),
   pipelineIid: z.string().nullable(),
+  pipelines: z.array(PipelineSummarySchema),
   mergeStatus: z.string().nullable(),
   approved: z.boolean().nullable(),
   discussions: z.array(DiscussionSchema),
@@ -159,8 +170,6 @@ export const AuthStatusSchema = z.discriminatedUnion("connected", [
   }),
 ]);
 
-export const PipelineRefSchema = z.object({ projectPath: z.string(), iid: z.string() });
-
 export const JobSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -187,6 +196,7 @@ export const StageSchema = z.object({
 
 export const PipelineSchema = PipelineRefSchema.extend({
   id: z.string(),
+  number: z.string(),
   status: z.string(),
   statusLabel: z.string().nullable(),
   ref: z.string(),
@@ -229,6 +239,7 @@ export type Detail = z.output<typeof DetailSchema>;
 export type AuthStatus = z.output<typeof AuthStatusSchema>;
 export type Todo = z.output<typeof TodoSchema>;
 export type PipelineRef = z.output<typeof PipelineRefSchema>;
+export type PipelineSummary = z.output<typeof PipelineSummarySchema>;
 export type Job = z.output<typeof JobSchema>;
 export type Stage = z.output<typeof StageSchema>;
 export type Pipeline = z.output<typeof PipelineSchema>;

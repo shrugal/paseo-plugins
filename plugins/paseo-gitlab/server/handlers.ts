@@ -92,6 +92,7 @@ import {
   ISSUE_QUERY,
   JOB_MUTATIONS,
   LISTS_QUERIES,
+  MERGE_PIPELINE_QUERY,
   MERGE_REQUEST_QUERY,
   numericId,
   PIPELINE_MUTATIONS,
@@ -106,7 +107,10 @@ import {
   toPipeline,
   toWorkspaceMergeRequest,
   WORKSPACE_QUERY,
+  type RawDetail,
+  type RawMergePipeline,
   type RawPipeline,
+  type RawPipelineSummary,
   type RawSearchItems,
   type RawWorkspace,
   type RawIssueDetail,
@@ -223,6 +227,25 @@ async function usernameFor(connection: Connection, deps: AuthDeps): Promise<stri
   return user.username;
 }
 
+async function findMergePipeline(
+  connection: Connection,
+  deps: AuthDeps,
+  projectPath: string,
+  raw: RawDetail,
+): Promise<RawPipelineSummary | null> {
+  const sha = raw.mergeCommitSha ?? raw.diffRefs?.headSha;
+  if (raw.state !== "merged" || !raw.targetBranch || !sha) {
+    return null;
+  }
+  const data = await graphql<RawMergePipeline>(
+    connection,
+    MERGE_PIPELINE_QUERY,
+    { path: projectPath, ref: raw.targetBranch, sha },
+    deps.fetch,
+  );
+  return data.project?.pipelines?.nodes?.[0] ?? null;
+}
+
 export function createHandlers(deps: AuthDeps) {
   const handlers = {
     status: () => authStatus(deps),
@@ -263,7 +286,11 @@ export function createHandlers(deps: AuthDeps) {
       if (!raw) {
         throw new Error(`${ref.projectPath}${ref.kind === "issue" ? "#" : "!"}${ref.iid} was not found.`);
       }
-      return toDetail(ref.kind, raw, await usernameFor(connection, deps));
+      const [viewer, mergePipeline] = await Promise.all([
+        usernameFor(connection, deps),
+        ref.kind === "mr" ? findMergePipeline(connection, deps, ref.projectPath, raw) : null,
+      ]);
+      return toDetail(ref.kind, raw, viewer, mergePipeline);
     },
 
     async addNote(input: {
