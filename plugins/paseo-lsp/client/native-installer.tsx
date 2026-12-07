@@ -5,6 +5,7 @@ import { useToast } from '@getpaseo/plugin/client/react-native';
 import { lookup, release, inspect, rename, symbols, workspaceSymbols } from '../shared/contracts.ts';
 import { Intelligence } from './intelligence.ts';
 import { NativeNavigation } from './native.ts';
+import { useKindFilterSync } from './kind-filter.ts';
 
 export type NativeAdapter = { navigation: NativeNavigation; intelligence: Intelligence };
 const adapters = new Map<string, NativeAdapter>();
@@ -15,6 +16,7 @@ export function getAdapter(hostId: string) { return adapters.get(hostId); }
 export function subscribeAdapters(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 export function NativeInstaller({ host, theme, openResults, openDiff }: PluginSidebarItemProps & { openResults(workspaceId: string): void; openDiff(workspaceId: string): void }) {
   const toast = useToast();
+  useKindFilterSync(host.id);
   const notify = useMemo(() => (message: string, error = false) => { if (error) toast.error(message); else toast.show(message); }, [toast]);
   const find = useRpc(lookup), close = useRpc(release), analyze = useRpc(inspect), changeName = useRpc(rename), outline = useRpc(symbols), search = useRpc(workspaceSymbols);
   const api = useMemo(() => ({ lookup: find, release: close, inspect: analyze, rename: changeName, symbols: outline, workspaceSymbols: search }), [find, close, analyze, changeName, outline, search]);

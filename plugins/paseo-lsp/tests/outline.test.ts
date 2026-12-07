@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { focusedFile, outlineRows, rowOf, samePath, symbolAt, symbolKind } from '../client/outline.ts';
+import { focusedFile, nextFold, onlyKind, outlineKinds, outlineRows, rowOf, samePath, symbolAt, symbolKind, toggleKind } from '../client/outline.ts';
 import { fileItems, fuzzyMatch, nameRange, symbolTarget, workspaceItems } from '../client/symbol-match.ts';
 import type { OutlineSymbol } from '../shared/contracts.ts';
 
@@ -31,6 +31,52 @@ test('the cursor marks its innermost symbol, or the folded parent that hides it'
   assert.equal(folded[rowOf(folded, symbols, 3)].symbol.name, 'Greeter');
   assert.equal(folded[rowOf(folded, symbols, 6)].symbol.name, 'greet');
   assert.equal(rowOf(folded, symbols, -1), -1);
+});
+
+test('outline rows sort siblings by name and hide kinds, keeping parents of shown symbols as context', () => {
+  const names = (rows: ReturnType<typeof outlineRows>) => rows.map(row => row.symbol.name + (row.context ? '?' : '') + (row.parent ? '+' : ''));
+  const sorted = outlineRows(symbols, new Set(), { sort: 'name' });
+  assert.deepEqual(sorted.map(row => [row.index, row.symbol.depth]), [[4, 0], [0, 0], [1, 1], [2, 1], [3, 2], [5, 0], [6, 1]]);
+  assert.deepEqual(new Set(sorted.map(row => row.key)), new Set(outlineRows(symbols, new Set()).map(row => row.key)));
+  assert.deepEqual(outlineKinds(symbols), [{ kind: 5, count: 2 }, { kind: 6, count: 3 }, { kind: 12, count: 1 }, { kind: 13, count: 1 }]);
+  // Hiding variables leaves wave without children; hiding classes keeps them for the methods inside.
+  assert.deepEqual(names(outlineRows(symbols, new Set(), { hidden: new Set([13]) })), ['Greeter+', 'greet', 'wave', 'greet', 'Other+', 'greet']);
+  assert.deepEqual(names(outlineRows(symbols, new Set(), { hidden: new Set([5]) })), ['Greeter?+', 'greet', 'wave+', 'hand', 'greet', 'Other?+', 'greet']);
+  assert.deepEqual(names(outlineRows(symbols, new Set(), { hidden: new Set([5, 6]) })), ['Greeter?+', 'wave?+', 'hand', 'greet']);
+  assert.deepEqual(outlineRows(symbols, new Set(), { hidden: new Set([5, 6, 12, 13]) }), []);
+  // The cursor in a hidden symbol marks the parent that shows.
+  const filtered = outlineRows(symbols, new Set(), { hidden: new Set([13]) });
+  assert.equal(filtered[rowOf(filtered, symbols, 3)].symbol.name, 'wave');
+  assert.equal(rowOf(outlineRows(symbols, new Set(), { hidden: new Set([5, 6, 12]) }), symbols, 6), -1);
+  assert.equal(sorted[rowOf(sorted, symbols, 3)].symbol.name, 'hand');
+  // The kind filter: a press toggles a kind, a hold hides every other kind.
+  assert.deepEqual(toggleKind([13, 5], 6), [5, 6, 13]);
+  assert.deepEqual(toggleKind([5, 6, 13], 6), [5, 13]);
+  const only = onlyKind(12);
+  assert.deepEqual([only.length, only.includes(12), only.includes(1), only.includes(26)], [25, false, true, true]);
+  assert.deepEqual(names(outlineRows(symbols, new Set(), { hidden: new Set(only) })), ['greet']);
+});
+
+test('the fold button steps from all open to the first level to all folded', () => {
+  const keys = Object.fromEntries(outlineRows(symbols, new Set()).map(row => [`${row.symbol.name}${row.index}`, row.key]));
+  const visible = (folded: ReadonlySet<string>) => outlineRows(symbols, folded).map(row => row.symbol.name);
+  const first = nextFold(symbols, new Set())!;
+  assert.equal(first.label, 'Collapse to the first level');
+  assert.deepEqual(first.folded, new Set([keys.wave2]));
+  assert.deepEqual(visible(first.folded), ['Greeter', 'greet', 'wave', 'greet', 'Other', 'greet']);
+  const all = nextFold(symbols, first.folded)!;
+  assert.equal(all.label, 'Collapse all');
+  assert.deepEqual(visible(all.folded), ['Greeter', 'greet', 'Other']);
+  const open = nextFold(symbols, all.folded)!;
+  assert.equal(open.label, 'Expand all');
+  assert.deepEqual(open.folded, new Set());
+  // Folds made by hand step to all open.
+  assert.equal(nextFold(symbols, new Set([keys.Other5]))!.label, 'Expand all');
+  // Without variables, wave has no children, so the first level equals all open and is skipped. Its fold stays.
+  const flat = nextFold(symbols, new Set([keys.wave2]), { hidden: new Set([13]) })!;
+  assert.equal(flat.label, 'Collapse all');
+  assert.deepEqual(flat.folded, new Set([keys.wave2, keys.Greeter0, keys.Other5]));
+  assert.equal(nextFold(symbols, new Set(), { hidden: new Set([5, 6, 13]) }), undefined);
 });
 
 test('layout tabs and editors name the same file', () => {

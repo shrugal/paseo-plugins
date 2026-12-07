@@ -12,30 +12,73 @@ const kinds: Record<number, [icon: string, label: string]> = {
   19: ['Braces', 'object'], 20: ['KeyRound', 'key'], 21: ['Circle', 'null'], 22: ['CircleDot', 'enum member'], 23: ['Cuboid', 'struct'],
   24: ['Zap', 'event'], 25: ['Plus', 'operator'], 26: ['Type', 'type parameter'],
 };
+const symbolKinds = Object.keys(kinds).map(Number);
 export function symbolKind(kind: number) {
   const [icon, label] = kinds[kind] ?? ['Circle', 'symbol'];
   return { icon, label, callable: kind === 6 || kind === 9 || kind === 12 };
 }
 
+// The kinds in a file or a list of matches, in LSP order, and how many symbols have each.
+export function outlineKinds(symbols: readonly { kind: number }[]) {
+  const counts = new Map<number, number>();
+  for (const symbol of symbols) counts.set(symbol.kind, (counts.get(symbol.kind) ?? 0) + 1);
+  return [...counts].sort(([a], [b]) => a - b).map(([kind, count]) => ({ kind, count }));
+}
+// The kind filter is the list of hidden kinds. A press hides or shows one kind;
+// a hold shows only one, hiding every other kind rather than only those present, so it holds in other files too.
+export const toggleKind = (hidden: readonly number[], kind: number) => hidden.includes(kind) ? hidden.filter(item => item !== kind) : [...hidden, kind].sort((a, b) => a - b);
+export const onlyKind = (kind: number) => symbolKinds.filter(item => item !== kind);
+
+// Siblings sort by source position or by name; the tree keeps its shape either way. A symbol of a hidden kind still
+// shows, as context, while one of its descendants does.
+export type OutlineView = { sort?: 'position' | 'name'; hidden?: ReadonlySet<number> };
 // Keys follow the names of a symbol and its parents, so a folded symbol stays folded while edits move it.
-export type OutlineRow = { symbol: OutlineSymbol; index: number; key: string; parent: boolean };
-export function outlineRows(symbols: OutlineSymbol[], folded: ReadonlySet<string>): OutlineRow[] {
-  const rows: OutlineRow[] = [], ancestors: string[] = [], counts = new Map<string, number>();
-  let hidden = Infinity;
+export type OutlineRow = { symbol: OutlineSymbol; index: number; key: string; parent: boolean; context: boolean };
+type Node = { symbol: OutlineSymbol; index: number; key: string; shown: boolean; kept: boolean; children: Node[] };
+const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+export function outlineRows(symbols: OutlineSymbol[], folded: ReadonlySet<string>, view: OutlineView = {}): OutlineRow[] {
+  const nodes: Node[] = [], roots: Node[] = [], stack: Node[] = [], counts = new Map<string, number>();
   symbols.forEach((symbol, index) => {
-    ancestors.length = Math.min(ancestors.length, symbol.depth);
-    const base = [...ancestors, symbol.name].join('\u0000');
+    while ((stack.at(-1)?.symbol.depth ?? -1) >= symbol.depth) stack.pop();
+    const parent = stack.at(-1);
+    const base = parent ? `${parent.key}\u0000${symbol.name}` : symbol.name;
     const count = counts.get(base) ?? 0;
     counts.set(base, count + 1);
-    ancestors.push(`${symbol.name}\u0000${count}`);
-    if (symbol.depth > hidden) return;
-    hidden = Infinity;
-    const parent = (symbols[index + 1]?.depth ?? -1) > symbol.depth;
-    const key = `${base}\u0000${count}`;
-    rows.push({ symbol, index, key, parent });
-    if (parent && folded.has(key)) hidden = symbol.depth;
+    const node: Node = { symbol, index, key: `${base}\u0000${count}`, shown: !view.hidden?.has(symbol.kind), kept: false, children: [] };
+    (parent?.children ?? roots).push(node);
+    nodes.push(node); stack.push(node);
   });
+  // Children follow their parent, so going backwards settles every child first.
+  for (const node of nodes.reverse()) node.kept = node.shown || node.children.some(child => child.kept);
+  const rows: OutlineRow[] = [];
+  const add = (siblings: Node[]) => {
+    const kept = siblings.filter(node => node.kept);
+    if (view.sort === 'name') kept.sort((a, b) => names.compare(a.symbol.name, b.symbol.name) || a.index - b.index);
+    for (const { symbol, index, key, shown, children } of kept) {
+      const parent = children.some(child => child.kept);
+      rows.push({ symbol, index, key, parent, context: !shown });
+      if (parent && !folded.has(key)) add(children);
+    }
+  };
+  add(roots);
   return rows;
+}
+
+// The fold button steps from all open to the first level to all folded and back, skipping a step that would change
+// nothing. Level `depth` folds every parent at that depth or deeper. A state between them steps to all open. Only the
+// folds of shown parents change, so those of parents the filter hides stay.
+export type FoldStep = { label: string; icon: string; folded: ReadonlySet<string> };
+const levels = [[Infinity, 'Expand all', 'ChevronsUpDown'], [1, 'Collapse to the first level', 'ListCollapse'], [0, 'Collapse all', 'ChevronsDownUp']] as const;
+export function nextFold(symbols: OutlineSymbol[], folded: ReadonlySet<string>, view: OutlineView = {}): FoldStep | undefined {
+  const parents = outlineRows(symbols, new Set(), view).filter(row => row.parent);
+  if (!parents.length) return undefined;
+  const current = parents.filter(row => folded.has(row.key)).length;
+  const steps = levels.map(([depth, label, icon]) => ({ label, icon, keys: parents.filter(row => row.symbol.depth >= depth).map(row => row.key) }));
+  const same = (keys: string[]) => keys.length === current && keys.every(key => folded.has(key));
+  const at = steps.findIndex(step => same(step.keys));
+  const step = [1, 2].map(offset => steps[(at + offset) % steps.length]).find(item => !same(item.keys))!;
+  const shown = new Set(parents.map(row => row.key));
+  return { label: step.label, icon: step.icon, folded: new Set([...[...folded].filter(key => !shown.has(key)), ...step.keys]) };
 }
 
 const before = (a: Point, b: Point) => a.line - b.line || a.character - b.character;
@@ -45,13 +88,17 @@ export function symbolAt(symbols: OutlineSymbol[], point: Point) {
   symbols.forEach((symbol, index) => { if (before(symbol.range.start, point) <= 0 && before(point, symbol.range.end) <= 0) found = index; });
   return found;
 }
-// The row that shows the symbol, or else the folded parent that hides it: in source order, that parent is the last
-// row before the symbol with a smaller depth, since everything between them is hidden too.
+// The row that shows the symbol, or else the nearest parent that does, being folded or kept for context. In source
+// order, the parents are the symbols before it with ever smaller depths.
 export function rowOf(rows: OutlineRow[], symbols: OutlineSymbol[], index: number) {
-  if (index < 0) return -1;
-  let found = -1;
-  rows.forEach((row, at) => { if (row.index === index || (row.index < index && row.symbol.depth < symbols[index].depth)) found = at; });
-  return found;
+  const at = new Map(rows.map((row, position) => [row.index, position]));
+  for (let depth = Infinity; index >= 0; index--) {
+    if (symbols[index].depth >= depth) continue;
+    depth = symbols[index].depth;
+    const found = at.get(index);
+    if (found !== undefined) return found;
+  }
+  return -1;
 }
 
 // The file of the focused pane's tab, or of the tab shown over the workspace on a phone.

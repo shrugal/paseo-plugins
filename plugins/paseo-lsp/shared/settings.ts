@@ -24,3 +24,11 @@ export const defaultServers = defineSettings({
   schema: z.object({ servers: z.record(z.string().min(1), profile).default({}) }),
 });
 export type DefaultServers = z.output<typeof defaultServers.schema>;
+
+// The symbol kinds that the outline and the symbol dialogs hide, kept on each device.
+export const symbolFilter = defineSettings({
+  id: 'symbol-filter',
+  scope: 'device',
+  version: 1,
+  schema: z.object({ hidden: z.array(z.number().int().min(0)).max(64).default([]) }),
+});

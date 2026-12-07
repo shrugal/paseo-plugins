@@ -27,7 +27,8 @@ These stay in this copy:
 
 - The plugin is built against the Paseo 0.20 SDK and requires Paseo 0.20.0 or later, for APIs such as `copyText`,
   the workspace layout and keyboard shortcuts. `package.json` pins `@getpaseo/plugin` and `@getpaseo/client` at 0.20.1.
-- An Outline tab in the Explorer that follows the focused file through Paseo's workspace layout API.
+- An Outline tab in the Explorer that follows the focused file through Paseo's workspace layout API, with buttons to
+  sort by name, filter by kind and fold to a level.
 - Go to symbol in file (Mod+Shift+O) and in the workspace (Mod+Alt+O), as Paseo 0.20 actions with keys users can
   change.
 - Default servers in the plugin settings, combined with each workspace's `.paseo/lsp.json`, and a settings screen
