@@ -11,6 +11,7 @@ A Paseo plugin that draws your prompts with Markdown, pasted images, and annotat
 | `client/transform.ts`     | Decides which prompts the plugin draws                                                             |
 | `client/blocks.ts`        | Splits a prompt into Markdown and `<chat-selection>`/`<browser-element>` quotes                    |
 | `client/bubble.tsx`       | The bubble, its code blocks and the annotation quotes                                              |
+| `client/colors.ts`        | Blends the bubble's color, so Paseo's inline code shows against it                                 |
 | `client/images.tsx`       | Image thumbnails and the full-size view                                                            |
 | `server/images.ts`        | Reads a pasted image from Paseo's uploads folder                                                   |
 | `server/prompt-images.ts` | Finds a prompt's images in the agent's timeline, which Paseo 0.19.2 leaves out of what plugins get |

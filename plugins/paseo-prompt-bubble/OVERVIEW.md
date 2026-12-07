@@ -7,7 +7,8 @@ plugin draws the same prompt with formatting.
 ## What it draws
 
 - **Markdown.** Headings, lists, emphasis, links, and code, with Paseo's own Markdown style. Fenced
-  code blocks get their own background, so they stand out from the bubble.
+  code blocks get their own background, and the bubble is a shade off Paseo's code color, so inline
+  code stands out from it too.
 - **Pasted images.** Thumbnails above the text. Selecting one opens it full size.
 - **Annotations as quotes.** A `<chat-selection>` block, as the annotations plugin writes it,
   becomes a Markdown-style quote of the passage, labelled with where it came from, followed by your

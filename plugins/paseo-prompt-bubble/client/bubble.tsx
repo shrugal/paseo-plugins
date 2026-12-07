@@ -4,12 +4,20 @@ import { useMemo, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { PromptBubbleData } from "../shared/contract";
 import { type AnnotationSegment, isLongQuote, parsePrompt, splitCodeBlocks } from "./blocks";
+import { mixColors } from "./colors";
 import { PromptImages, usePromptImages } from "./images";
 
 type Props = PluginTimelineItemProps<PromptBubbleData>;
 export type Theme = Props["theme"];
 
 const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
+
+/**
+ * How far the bubble is lifted from `surface2` toward the text color. Paseo paints inline code in
+ * `surface2`, so a bubble in that color hides it. The lift is about one step of Paseo's surface scale,
+ * the same contrast inline code has against the page in a reply.
+ */
+const BUBBLE_LIFT = 0.08;
 
 /** A prompt, right-aligned like Paseo's own bubble, with Markdown, images and annotation quotes. */
 export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props) {
@@ -30,7 +38,7 @@ export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props)
       <View style={{ alignItems: "flex-end", maxWidth: layout.compact ? "92%" : "80%", gap: 4 }}>
         <View
           style={{
-            backgroundColor: theme.colors.surface2,
+            backgroundColor: mixColors(theme.colors.surface2, theme.colors.foreground, BUBBLE_LIFT),
             borderRadius: 18,
             borderTopRightRadius: 4,
             paddingHorizontal: 16,
@@ -62,7 +70,7 @@ export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props)
   );
 }
 
-/** Markdown with its fenced code blocks drawn here: Paseo paints them in the bubble's own color. */
+/** Markdown with its fenced code blocks drawn here, on the same background as code in annotation quotes. */
 function RichText({ text, theme }: { text: string; theme: Theme }) {
   const parts = useMemo(() => splitCodeBlocks(text), [text]);
   return (
