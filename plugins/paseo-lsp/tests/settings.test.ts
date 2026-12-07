@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { configJson, fromDrafts, importDrafts, presetDraft, toDrafts } from '../client/settings-draft.ts';
+import { configJson, fromDrafts, importDrafts, presetDraft, sameValues, toDrafts } from '../client/settings-draft.ts';
 import { defaultServers } from '../shared/settings.ts';
 
 test('settings drafts round-trip saved servers and copy as .paseo/lsp.json', () => {
@@ -54,9 +54,16 @@ test('imported JSON merges into the drafts by name', () => {
   assert.deepEqual(imported.drafts.map(draft => draft.name), ['python', 'go', 'typescript']);
   assert.equal(imported.drafts[1], drafts[2]);
   assert.deepEqual(fromDrafts(imported.drafts).values?.servers.python, { path: '.', command: 'basedpyright-langserver', args: ['--stdio'], languages: { py: 'python' }, settings: { 'basedpyright.analysis.typeCheckingMode': 'strict' } });
-  for (const [text, message] of [['', /Paste/], ['{', /not valid JSON/], ['{"python":{}}', /format of \.paseo\/lsp\.json/], ['{"servers":{}}', /no servers/], ['{"servers":{"python":{"command":"pyright"}}}', /^servers\.python\.languages:/]] as const) {
+  for (const [text, message] of [['', /Paste/], ['{', /not valid JSON/], ['{"python":{}}', /format of \.paseo\/lsp\.json/], ['{"servers":{}}', /no servers/], ['{"servers":{"python":{"command":"pyright"}}}', /^servers\.python\.languages:/], ['{"servers":{"pyright":{"command":"pyright","languages":{"py":"python"}}}}', /^Not imported: pyright: "python" already covers/]] as const) {
     const result = importDrafts(text, drafts);
     assert.ok('error' in result);
     assert.match(result.error, message);
   }
+});
+
+test('saved values compare without regard to key order', () => {
+  assert.ok(sameValues({ servers: { a: { args: ['x'], command: 'c' }, b: {} } }, { servers: { b: {}, a: { command: 'c', args: ['x'] } } }));
+  assert.ok(!sameValues({ servers: { a: { args: ['x', 'y'] } } }, { servers: { a: { args: ['y', 'x'] } } }));
+  assert.ok(!sameValues({ a: 1 }, { a: 1, b: undefined }));
+  assert.ok(!sameValues({ a: [] }, { a: {} }));
 });

@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useSettings, type PluginSurfaceProps } from '@getpaseo/plugin/client';
-import { Icon, SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSelect, TextInput, copyText, useToast } from '@getpaseo/plugin/client/ui';
-import { CONFIG_FILE, defaultServers } from '../shared/settings.ts';
-import { configJson, fromDrafts, importDrafts, newKey, presetDraft, presets, toDrafts, type ServerDraft } from './settings-draft.ts';
+import { Icon, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, TextInput, copyText, useToast } from '@getpaseo/plugin/client/ui';
+import { CONFIG_FILE, defaultServers, type DefaultServers } from '../shared/settings.ts';
+import { configJson, fromDrafts, importDrafts, newKey, presetDraft, presets, sameValues, toDrafts, type ServerDraft } from './settings-draft.ts';
 
 type Colors = PluginSurfaceProps['theme']['colors'];
-type Draft = { revision: string; servers: ServerDraft[]; dirty: boolean; generation: number };
+type Draft = { revision: string; servers: ServerDraft[]; dirty: boolean; version: number; generation: number };
 
 const INTRO = `Default servers apply to every workspace on this host. A workspace's ${CONFIG_FILE} replaces a server of the same name, or turns it off with null. A workspace server for the same extensions at the same path wins over a default with another name, and a default whose path a workspace lacks does not apply there.`;
 const IMPORT = `Paste servers in the format of ${CONFIG_FILE}. A server replaces the one of the same name, null removes it, and other names are added.`;
@@ -85,6 +85,8 @@ function ServerCard({ server, generation, errors, change, remove, s, colors }: {
   </SettingsSection>;
 }
 
+const AUTOSAVE_MS = 1000;
+
 export function LspSettings({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(defaultServers);
   const toast = useToast();
@@ -92,16 +94,40 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
   const [draft, setDraft] = useState<Draft>();
   const [preset, setPreset] = useState(presets[0].id);
   const [attempted, setAttempted] = useState(false);
+  const [failed, setFailed] = useState<number>();
   const [pasted, setPasted] = useState('');
   const [importError, setImportError] = useState<string>();
+  const saved = useRef<DefaultServers>(undefined);
+  const flush = useRef<() => void>(undefined);
   const revision = settings.status === 'ready' ? settings.revision : undefined;
-  // Capture the saved servers when the screen opens; refresh them after a save, or a change elsewhere when nothing is edited.
+  // Load the saved servers when the screen opens. A save from this screen only moves the draft's revision forward, so
+  // fields keep their focus; a change from elsewhere replaces the draft unless it has edits waiting to be saved.
   useEffect(() => {
-    if (settings.status !== 'ready' || (draft && (draft.dirty || draft.revision === settings.revision))) return;
-    setDraft({ revision: settings.revision, servers: toDrafts(settings.values), dirty: false, generation: (draft?.generation ?? 0) + 1 });
+    if (settings.status !== 'ready' || draft?.revision === settings.revision) return;
+    if (!draft) { setDraft({ revision: settings.revision, servers: toDrafts(settings.values), dirty: false, version: 0, generation: 1 }); return; }
+    if (saved.current && sameValues(saved.current, settings.values)) { setDraft(current => current && { ...current, revision: settings.revision }); return; }
+    if (draft.dirty) return;
+    setDraft(current => current && { ...current, revision: settings.revision, servers: toDrafts(settings.values), generation: current.generation + 1 });
     setAttempted(false);
-  }, [revision, draft?.dirty, draft?.revision]);
-  const result = useMemo(() => draft && fromDrafts(draft.servers), [draft]);
+  }, [revision, draft?.revision, draft?.dirty]);
+  const result = useMemo(() => draft && fromDrafts(draft.servers), [draft?.servers]);
+
+  // Edits save a second after the last change, once every field is valid. A failed save waits for the next edit or Retry.
+  const save = async (values: DefaultServers, from: Draft) => {
+    saved.current = values;
+    if (await settings.save(values, from.revision)) { setDraft(current => current && current.version === from.version ? { ...current, dirty: false } : current); setAttempted(false); }
+    else { saved.current = undefined; setFailed(from.version); }
+  };
+  const ready = !!draft?.dirty && settings.status === 'ready' && draft.revision === settings.revision && !settings.saving && failed !== draft.version;
+  useEffect(() => {
+    if (!ready || !draft || !result) return;
+    const timer = setTimeout(() => { if (result.values) void save(result.values, draft); else setAttempted(true); }, AUTOSAVE_MS);
+    return () => clearTimeout(timer);
+  }, [ready, draft, result]);
+  // Leaving the screen saves valid edits that are still waiting.
+  const values = ready ? result?.values : undefined;
+  flush.current = values && draft ? () => void settings.save(values, draft.revision) : undefined;
+  useEffect(() => () => flush.current?.(), []);
 
   if (settings.status === 'loading' || (settings.status === 'ready' && !draft)) return <Text style={[s.hint, { padding: 16 }]}>Loading…</Text>;
   if (settings.status === 'error') return <SettingsSection title="Default servers"><SettingsCard>
@@ -113,13 +139,7 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
   if (!draft || !result) return null;
 
   const errors = attempted ? result.errors : Object.fromEntries(Object.entries(result.errors).filter(([key]) => /\.(initializationOptions|settings)$/.test(key)));
-  const edit = (update: (servers: ServerDraft[]) => ServerDraft[]) => setDraft(current => current && { ...current, dirty: true, servers: update(current.servers) });
-  const save = async () => {
-    setAttempted(true);
-    if (!result.values) return;
-    // A stale revision is rejected, which keeps this draft and shows the conflict.
-    if (await settings.save(result.values, draft.revision)) { setDraft(current => current && { ...current, dirty: false, revision: '' }); toast.show('Default servers saved.', { variant: 'success' }); }
-  };
+  const edit = (update: (servers: ServerDraft[]) => ServerDraft[]) => setDraft(current => current && { ...current, dirty: true, version: current.version + 1, servers: update(current.servers) });
   const copy = async () => {
     if (!result.values) { setAttempted(true); toast.error('Fix the marked fields before copying.'); return; }
     try { await copyText(configJson(result.values)); toast.show(`Copied in the format of ${CONFIG_FILE}.`, { variant: 'success' }); }
@@ -128,22 +148,26 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
   const importJson = () => {
     const imported = importDrafts(pasted, draft.servers);
     if ('error' in imported) { setImportError(imported.error); return; }
+    const counts = [[imported.added, 'added'], [imported.replaced, 'replaced'], [imported.removed, 'removed']].filter(([count]) => count).map(([count, what]) => `${count} ${what}`);
+    if (!counts.length) { toast.show('Nothing changed: no server has a name set to null.'); return; }
     edit(() => imported.drafts);
     setPasted('');
-    const counts = [[imported.added, 'added'], [imported.replaced, 'replaced'], [imported.removed, 'removed']].filter(([count]) => count).map(([count, what]) => `${count} ${what}`);
-    toast.show(counts.length ? `Imported: ${counts.join(', ')}. Save to apply.` : 'Nothing changed: no server has a name set to null.', { variant: counts.length ? 'success' : 'default' });
+    toast.show(`Imported: ${counts.join(', ')}.`, { variant: 'success' });
   };
-  const problems = attempted && Object.keys(result.errors).length;
+  const problems = Object.keys(result.errors).length;
+  const count = `${draft.servers.length} default ${draft.servers.length === 1 ? 'server' : 'servers'}.`;
+  const conflict = draft.dirty && draft.revision !== settings.revision && !(saved.current && sameValues(saved.current, settings.values));
+  const status = conflict
+    ? <SettingsAction label="Changed elsewhere" hint="The servers were saved from another window, so the latest edits here were not saved. Load the saved servers to go on; this drops those edits." actionLabel="Load" onPress={() => setDraft(current => current && { ...current, dirty: false })} />
+    : draft.dirty && failed === draft.version
+      ? <SettingsAction label="Not saved" error={settings.saveError} actionLabel="Retry" onPress={() => setFailed(undefined)} />
+      : draft.dirty && problems
+        ? <SettingsRow label="Not saved" hint={attempted ? `Fix the ${problems === 1 ? 'marked field' : `${problems} marked fields`}; changes save once every field is valid.` : 'Changes save once every field is valid.'} error={result.errors.form} />
+        : <SettingsRow label={draft.dirty || settings.saving ? 'Saving…' : 'All changes saved'} hint={count} />;
 
   return <View style={{ gap: layout.compact ? 16 : 24 }}>
     <SettingsSection title="Default servers" info={INTRO}>
-      <SettingsCard>
-        <SettingsAction label={draft.dirty ? 'Unsaved changes' : 'All changes saved'}
-          hint={problems ? `Fix the ${problems === 1 ? 'marked field' : `${problems} marked fields`} to save.` : draft.dirty ? undefined : `${draft.servers.length} default ${draft.servers.length === 1 ? 'server' : 'servers'}.`}
-          error={result.errors.form ?? settings.saveError} actionLabel={settings.saving ? 'Saving…' : 'Save'} disabled={!draft.dirty || settings.saving} onPress={() => void save()} />
-        {draft.dirty ? <SettingsAction label="Discard changes" hint="Go back to the saved servers." actionLabel="Discard" onPress={() => { setDraft(current => current && { ...current, dirty: false, revision: '' }); }} /> : null}
-        <SettingsAction label="Copy as JSON" hint={`Copies these servers as a ${CONFIG_FILE} file, for a workspace that needs its own copy.`} actionLabel="Copy" onPress={() => void copy()} />
-      </SettingsCard>
+      <SettingsCard>{status}</SettingsCard>
     </SettingsSection>
     {draft.servers.length ? null : <Text style={[s.hint, { paddingHorizontal: 4 }]}>{`No default servers yet. Each workspace needs its own ${CONFIG_FILE} until you add one below.`}</Text>}
     {draft.servers.map(server => <ServerCard key={server.key} server={server} generation={draft.generation} errors={errors} s={s} colors={theme.colors}
@@ -152,16 +176,17 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
     <SettingsSection title="Add a server">
       <SettingsCard>
         <SettingsSelect label="Start from" value={preset} options={presets.map(item => ({ label: item.label, value: item.id }))} onValueChange={setPreset} />
-        <SettingsAction label="Add the server" hint="Every field can be changed afterwards. Save to apply it." actionLabel="Add" onPress={() => edit(servers => [...servers, presetDraft(preset, servers)])} />
+        <SettingsAction label="Add the server" hint="Every field can be changed afterwards." actionLabel="Add" onPress={() => edit(servers => [...servers, presetDraft(preset, servers)])} />
       </SettingsCard>
     </SettingsSection>
-    <SettingsSection title="Import JSON">
+    <SettingsSection title="Export and import JSON">
       <SettingsCard>
+        <SettingsAction label="Copy as JSON" hint={`Copies these servers as a ${CONFIG_FILE} file, for a workspace that needs its own copy.`} actionLabel="Copy" onPress={() => void copy()} />
         <Block label="Servers as JSON" hint={IMPORT} error={importError} s={s}>
           <TextInput accessibilityLabel="Servers as JSON" style={[s.input, s.code]} value={pasted} multiline autoCapitalize="none" autoCorrect={false} placeholder={'{ "servers": { … } }'}
             onChangeText={text => { setPasted(text); setImportError(undefined); }} />
         </Block>
-        <SettingsAction label="Merge into the servers above" hint="Save afterwards to apply them." actionLabel="Import" disabled={!pasted.trim()} onPress={importJson} />
+        <SettingsAction label="Merge into the servers above" actionLabel="Import" disabled={!pasted.trim()} onPress={importJson} />
       </SettingsCard>
     </SettingsSection>
   </View>;

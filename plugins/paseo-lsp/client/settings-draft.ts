@@ -88,7 +88,8 @@ export function fromDrafts(drafts: ServerDraft[]): { values?: DefaultServers; er
 }
 
 // Pasted servers in the shape of .paseo/lsp.json merge by name, as a workspace file does: a server replaces the
-// draft of the same name in its place, null removes it, and other names are added at the end.
+// draft of the same name in its place, null removes it, and other names are added at the end. The merged servers
+// are validated as a whole, so an import that would leave them unsaveable changes nothing.
 export type Imported = { drafts: ServerDraft[]; added: number; replaced: number; removed: number };
 export function importDrafts(text: string, drafts: ServerDraft[]): Imported | { error: string } {
   if (!text.trim()) return { error: 'Paste the JSON to import.' };
@@ -107,7 +108,20 @@ export function importDrafts(text: string, drafts: ServerDraft[]): Imported | { 
     if (index < 0) { next = [...next, serverDraft(name, server)]; added++; }
     else { next = next.map((draft, at) => at === index ? serverDraft(name, server) : draft); replaced++; }
   }
+  const { values, errors } = fromDrafts(next);
+  if (!values) {
+    const names = new Map(next.map(draft => [draft.key, draft.name.trim() || 'Unnamed server']));
+    return { error: `Not imported: ${Object.entries(errors).map(([key, message]) => key === 'form' ? message : `${names.get(key.split('.')[0])}: ${message}`).join('\n')}` };
+  }
   return { drafts: next, added, replaced, removed };
+}
+
+// Saved values come back through the daemon, so they are compared without regard to key order.
+export function sameValues(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValues(item, b[index]));
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return Object.is(a, b);
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>, keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && sameValues(left[key], right[key]));
 }
 
 // The same shape as .paseo/lsp.json, without fields that only repeat their defaults.
