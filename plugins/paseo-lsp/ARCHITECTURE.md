@@ -63,9 +63,11 @@ The adapter finds the host's CodeMirror state, view and language modules through
 
 ## Python
 
-The workspace Python profile runs `basedpyright-langserver --stdio` for `.py` and `.pyi`. It has real multi-file definition/reference and unsaved-buffer tests. Configuration lives only in the workspace file; the former settings screen and migration code have been removed.
+The workspace Python profile runs `basedpyright-langserver --stdio` for `.py` and `.pyi`. It has real multi-file definition/reference and unsaved-buffer tests. Configuration comes from the workspace file and the host's default servers in the plugin settings.
 
 ## Workspace configuration
+
+Default servers live in a host-scoped plugin settings document (`shared/settings.ts`), edited on a settings screen that keeps a draft and saves the whole document against the revision it opened with. The server caches the document and replaces it when a save notifies. Each lookup combines it with the workspace file: workspace entries come first and replace a default of the same name, `null` turns a default off, a default that overlaps a workspace server at the same scope is dropped, and a default whose path is missing or not a directory in this workspace is skipped. Other errors in the defaults, such as paths outside the workspace or overlapping defaults, fail the lookup. A change to the defaults changes the resolved profiles, so it restarts the workspace's sessions like an edit of the file.
 
 See [configuration examples](OVERVIEW.md). Profiles have an optional workspace-relative directory `path`, defaulting to the workspace root. Canonical directories enforce containment and detect equal-scope extension conflicts. Deepest matching directory wins independently of declaration order. The process CWD and LSP root/folder use that directory, while result containment and relative paths use the entire workspace. Buffer overlays are filtered through the same winning-profile selection.
 

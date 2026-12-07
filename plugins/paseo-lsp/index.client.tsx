@@ -3,6 +3,7 @@ import { NativeInstaller, disposeNative } from './client/native-installer.tsx';
 import { restart } from './shared/contracts.ts';
 import { ResultsPanel } from './client/results-panel.tsx';
 import { RenamePanel } from './client/rename-panel.tsx';
+import { LspSettings } from './client/settings.tsx';
 
 export default function contribute(client: PluginClientContext) {
   const removeRestart = client.addCommandCenterItem({
@@ -14,6 +15,7 @@ export default function contribute(client: PluginClientContext) {
   function Installer(props: PluginSidebarItemProps) {
     return <NativeInstaller {...props} openResults={workspaceId => client.openPanel('navigation', { workspaceId, location: 'explorer' })} openDiff={workspaceId => client.openPanel('rename-diff', { workspaceId, location: 'workspace' })} />;
   }
+  const removeSettings = client.addSettingsScreen({ id: 'servers', title: 'Default servers', icon: 'Server', Component: LspSettings });
   const remove = client.addSidebarFooterItem({ id: 'native-navigation', title: 'Native code navigation', Component: Installer });
-  return async () => { await disposeNative(); remove(); removePanel(); removeRename(); removeRestart(); };
+  return async () => { await disposeNative(); remove(); removeSettings(); removePanel(); removeRename(); removeRestart(); };
 }

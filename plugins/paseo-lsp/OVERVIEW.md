@@ -10,7 +10,9 @@ This plugin injects navigation listeners into the native editor using private Re
 
 To restart the current workspace’s language servers, open the Command Center (Cmd/Ctrl+K) and choose **Restart LSP servers**. Sessions stop and start fresh on the next editor request, using the current config and unsaved buffers. Other workspaces are unaffected.
 
-Requires Paseo 0.11.2 or later and language servers installed on the daemon host. Configure each workspace in **`.paseo/lsp.json`**; there is no plugin settings screen or host-wide fallback. For example:
+Requires Paseo 0.19.0 or later and language servers installed on the daemon host.
+
+Default servers for every workspace on a host are set under **Settings > Plugins > LSP**. Each server has a name, command, arguments, an optional workspace path, its file extensions and language IDs, and JSON fields for initialization options and server settings. Templates add basedpyright, ty or typescript-language-server. **Copy as JSON** copies the servers in the format of a workspace file. A workspace’s **`.paseo/lsp.json`** replaces a default server of the same name, or turns it off with `null` (for example `"python": null`). A workspace server for the same extensions at the same path wins over a default with another name, and a default whose path a workspace lacks does not apply there. A workspace without the file uses the defaults alone. For example:
 
 ```json
 {

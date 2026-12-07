@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { configJson, fromDrafts, presetDraft, toDrafts } from '../client/settings-draft.ts';
+import { defaultServers } from '../shared/settings.ts';
+
+test('settings drafts round-trip saved servers and copy as .paseo/lsp.json', () => {
+  const values = defaultServers.schema.parse({ servers: {
+    python: { command: 'basedpyright-langserver', args: ['--stdio'], languages: { py: 'python' }, settings: { 'basedpyright.analysis.typeCheckingMode': 'strict' } },
+    backend: { path: 'backend', command: './.venv/bin/ty', languages: { py: 'python' } },
+  } });
+  const drafts = toDrafts(values);
+  assert.equal(drafts[0].path, '');
+  assert.deepEqual(fromDrafts(drafts), { values, errors: {} });
+  assert.deepEqual(JSON.parse(configJson(values)), { servers: {
+    python: { command: 'basedpyright-langserver', args: ['--stdio'], languages: { py: 'python' }, settings: { 'basedpyright.analysis.typeCheckingMode': 'strict' } },
+    backend: { path: 'backend', command: './.venv/bin/ty', languages: { py: 'python' } },
+  } });
+});
+
+test('settings drafts normalize input and report each invalid field', () => {
+  const [python] = toDrafts(defaultServers.schema.parse({ servers: { python: { command: 'pyright', languages: { py: 'python' } } } }));
+  const typescript = presetDraft('typescript', [python]);
+  assert.equal(presetDraft('basedpyright', [python]).name, 'python-2');
+  const normalized = fromDrafts([{ ...python, path: './src/', languages: [{ key: 'a', extension: '.PY', language: ' python ' }, { key: 'b', extension: '', language: '' }], args: [{ key: 'c', value: '' }] }]);
+  assert.deepEqual(normalized.values?.servers.python, { path: 'src', command: 'pyright', args: [], languages: { py: 'python' } });
+  const { values, errors } = fromDrafts([
+    { ...python, command: ' ', initializationOptions: '[1]', settings: '{' },
+    { ...typescript, name: 'python', path: '../outside', languages: [{ key: 'd', extension: 'ts!', language: 'typescript' }] },
+    { ...presetDraft('ty', []), key: 'ty' },
+  ]);
+  assert.equal(values, undefined);
+  assert.match(errors[`${python.key}.command`], /command/);
+  assert.match(errors[`${python.key}.initializationOptions`], /JSON object/);
+  assert.match(errors[`${python.key}.settings`], /not valid JSON/);
+  assert.match(errors[`${typescript.key}.name`], /already named/);
+  assert.match(errors[`${typescript.key}.path`], /inside the workspace/);
+  assert.match(errors[`${typescript.key}.languages`], /not a file extension/);
+  assert.match(errors['ty.languages'], /already covers/);
+});
