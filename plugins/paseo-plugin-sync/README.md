@@ -5,22 +5,26 @@ the newest change winning. See [OVERVIEW.md](OVERVIEW.md) for what it does and i
 
 ## Layout
 
-| Path                  | Holds                                                                         |
-| --------------------- | ----------------------------------------------------------------------------- |
-| `index.server.ts`     | Registers the settings, the peer RPCs and the status subscription             |
-| `index.client.tsx`    | Registers the settings screen                                                 |
-| `server/clock.ts`     | Hybrid logical clock and timestamp order                                      |
-| `server/entries.ts`   | Entry keys, hashing and the exclusion scope                                   |
-| `server/replica.ts`   | Newest-wins state: local scans, received entries, digests, what is waiting    |
-| `server/plan.ts`      | Turns a plugin entry into install, update, remove, enable or disable          |
-| `server/snapshot.ts`  | Reads the plugin list and the saved settings files                            |
-| `server/engine.ts`    | Work queue, peer links, broadcasting and status                               |
-| `server/local.ts`     | Applies entries through the local daemon                                      |
-| `server/daemon.ts`    | Loads the daemon's own client library, connects locally and to linked hosts   |
-| `server/runtime.ts`   | Starts the engine once the daemon connection is up                            |
-| `shared/contract.ts`  | `sync.exchange`, `sync.push`, the `sync.feed` and `sync.status` subscriptions |
-| `shared/settings.ts`  | The plugin's own host settings                                                |
-| `client/settings.tsx` | Settings screen: hosts, plugins, exclusions and activity                      |
+| Path                  | Holds                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------- |
+| `index.server.ts`     | Registers the settings, the peer RPCs and the status subscription                               |
+| `index.client.tsx`    | Registers the settings screen                                                                   |
+| `server/clock.ts`     | Hybrid logical clock and timestamp order                                                        |
+| `server/entries.ts`   | Entry keys, hashing and the exclusion scope                                                     |
+| `server/replica.ts`   | Newest-wins state: local scans, received entries, digests, what is waiting                      |
+| `server/plan.ts`      | Turns a plugin entry into install, update, remove, enable or disable                            |
+| `server/snapshot.ts`  | Reads the plugin list and the saved settings files                                              |
+| `server/engine.ts`    | Work queue, peer links, broadcasting and status                                                 |
+| `server/failures.ts`  | Tells network failures, waits and errors apart, and the retry delay for each                    |
+| `server/local.ts`     | Applies entries through the local daemon                                                        |
+| `server/daemon.ts`    | Loads the daemon's own client library, connects locally and to linked hosts                     |
+| `server/runtime.ts`   | Starts the engine once the daemon connection is up                                              |
+| `shared/contract.ts`  | Peer RPCs, the `sync.feed` and `sync.status` subscriptions, host management RPCs                |
+| `shared/errors.ts`    | Strips request details from error messages                                                      |
+| `shared/settings.ts`  | The plugin's own host settings                                                                  |
+| `client/settings.tsx` | Settings screen: sync switches, plugins, exclusions and activity                                |
+| `client/hosts.tsx`    | Hosts: one card per host in either direction, rename, connect or not, remove, add, pairing link |
+| `client/styles.ts`    | Shared styles and small formatting helpers                                                      |
 
 ## Protocol
 

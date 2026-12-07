@@ -13,11 +13,13 @@ import {
   type PeerTransport,
 } from "../server/ports";
 import { emptyState, Replica, type Digest } from "../server/replica";
-import { DEMO, DEMO_SETTINGS, gitPlugin, settings } from "./helpers";
+import { DEMO, DEMO_SETTINGS, gitPlugin, registryPlugin, settings } from "./helpers";
 
 class FakeLocal implements LocalPort {
   readonly values = new Map<string, JsonValue>();
   readonly localOnly: string[] = [];
+  readonly attempts: string[] = [];
+  storeDown = false;
   private readonly listeners = new Set<() => void>();
 
   async snapshot(): Promise<LocalView> {
@@ -35,6 +37,18 @@ class FakeLocal implements LocalPort {
 
   async apply(entry: Entry, view: LocalView, scope: Scope): Promise<void> {
     const parsed = parseKey(entry.key);
+    this.attempts.push(entry.key);
+    if (
+      this.storeDown &&
+      isObject(entry.value) &&
+      isObject(entry.value.source) &&
+      entry.value.source.registry
+    ) {
+      throw new Error(
+        `Request failed: Could not reach plugin registry https://plugins.example.com/plugins/${parsed?.pluginId}.json. ` +
+          "Retry or use an explicit npm: or github: source. requestType=plugin.source.install.request code=handler_error",
+      );
+    }
     if (parsed?.type === "plugin") {
       if (isRemoved(entry.value)) {
         for (const key of [...this.values.keys()]) {
@@ -69,23 +83,48 @@ class FakeLocal implements LocalPort {
   }
 }
 
+interface Registration {
+  registrationId: string;
+  serverId: string;
+  label: string | null;
+  enabled: boolean;
+}
+
 class Network {
   readonly engines = new Map<string, SyncEngine>();
-  readonly links = new Map<string, Set<string>>();
+  readonly registrations = new Map<string, Registration[]>();
   readonly online = new Set<string>();
   readonly open = new Set<FakeConnection>();
+  private next = 0;
 
-  link(from: string, to: string): void {
-    this.links.set(from, (this.links.get(from) ?? new Set()).add(to));
+  link(from: string, to: string, label: string | null = null): string {
+    const registration = { registrationId: `hst_${(this.next += 1)}`, serverId: to, label, enabled: true };
+    this.registrations.set(from, [...(this.registrations.get(from) ?? []), registration]);
+    return registration.registrationId;
   }
 
   transport(serverId: string): PeerTransport {
+    const own = () => this.registrations.get(serverId) ?? [];
+    const find = (registrationId: string) => {
+      const registration = own().find((candidate) => candidate.registrationId === registrationId);
+      if (!registration) throw new Error(`Unknown host ${registrationId}`);
+      return registration;
+    };
     return {
       hosts: async (): Promise<HostInfo[]> =>
-        [...(this.links.get(serverId) ?? [])].map((peer) => ({
-          serverId: peer,
-          label: peer,
-          online: this.online.has(peer),
+        own().map((registration) => ({
+          registrationId: registration.registrationId,
+          serverId: registration.serverId,
+          label: registration.label ?? registration.serverId,
+          target: `fake://${registration.serverId}`,
+          enabled: registration.enabled,
+          status: !registration.enabled
+            ? "disabled"
+            : this.online.has(registration.serverId)
+              ? "online"
+              : "offline",
+          error: null,
+          lastOnlineAt: null,
         })),
       connect: async (peer: string): Promise<PeerConnection> => {
         const engine = this.engines.get(peer);
@@ -94,6 +133,21 @@ class Network {
         this.open.add(connection);
         return connection;
       },
+      addHost: async ({ connection, label }) =>
+        this.link(serverId, connection.replace("fake://", ""), label ?? null),
+      updateHost: async (registrationId, changes) => {
+        const registration = find(registrationId);
+        if (changes.label !== undefined) registration.label = changes.label;
+        if (changes.enabled !== undefined) registration.enabled = changes.enabled;
+      },
+      removeHost: async (registrationId) => {
+        find(registrationId);
+        this.registrations.set(
+          serverId,
+          own().filter((candidate) => candidate.registrationId !== registrationId),
+        );
+      },
+      pairingLink: async () => ({ url: `fake://${serverId}`, relayEnabled: false }),
     };
   }
 
@@ -143,6 +197,10 @@ class FakeConnection implements PeerConnection {
     this.network.open.delete(this);
     this.finish("offline");
   }
+
+  endFromPeer(): void {
+    this.finish("The other host ended the sync feed");
+  }
 }
 
 function clone<T>(value: T): T {
@@ -165,6 +223,7 @@ function host(network: Network, serverId: string, config: Partial<SyncConfig> = 
     store: { save: () => undefined, flush: async () => undefined },
     config: { ...DEFAULT_CONFIG, ...config },
     debounceMs: 0,
+    retryMs: 40,
   });
   network.engines.set(serverId, engine);
   network.online.add(serverId);
@@ -185,11 +244,12 @@ async function eventually(check: () => void, timeoutMs = 2000): Promise<void> {
   }
 }
 
+function linkTo(engine: SyncEngine, peer: string) {
+  return engine.status().hosts.find((candidate) => candidate.serverId === peer)?.sync ?? null;
+}
+
 async function online(engine: SyncEngine, peer: string): Promise<void> {
-  await eventually(() => {
-    const status = engine.status().peers.find((candidate) => candidate.serverId === peer);
-    assert.equal(status?.status, "online");
-  });
+  await eventually(() => assert.equal(linkTo(engine, peer)?.status, "online"));
 }
 
 test("a plugin and its settings installed on one host appear on the other", async () => {
@@ -234,7 +294,7 @@ test("a host that was offline catches up when it reconnects", async () => {
   await online(a.engine, "b");
 
   network.disconnect("b");
-  await eventually(() => assert.equal(a.engine.status().peers[0]?.status, "offline"));
+  await eventually(() => assert.equal(linkTo(a.engine, "b")?.status, "offline"));
   a.local.set(DEMO, gitPlugin("r3"));
   await a.engine.sync();
   assert.equal(b.local.values.has(DEMO), false);
@@ -296,7 +356,8 @@ test("settings from another plugin version wait and say why", async () => {
   a.local.set(DEMO_SETTINGS, settings({ theme: "light" }, 2));
   await eventually(() => {
     const status = b.engine.status().plugins.find((plugin) => plugin.id === "demo");
-    assert.match(status?.waiting ?? "", /versions differ/);
+    assert.match(status?.note?.text ?? "", /versions differ/);
+    assert.equal(status?.note?.tone, "waiting");
   });
   assert.deepEqual(b.local.values.get(DEMO_SETTINGS), settings({ theme: "dark" }, 1));
 });
@@ -309,9 +370,8 @@ test("a host with sync off refuses, and the other host shows it", async () => {
   a.engine.start();
   b.engine.start();
   await eventually(() => {
-    const peer = a.engine.status().peers.find((candidate) => candidate.serverId === "b");
-    assert.equal(peer?.status, "error");
-    assert.match(peer?.detail ?? "", /Sync is off on b/);
+    assert.equal(linkTo(a.engine, "b")?.status, "error");
+    assert.match(linkTo(a.engine, "b")?.detail ?? "", /Sync is off on b/);
   });
 });
 
@@ -332,4 +392,137 @@ test("publishing this host's setup overrides what the others have", async () => 
   b.local.values.set(DEMO, gitPlugin("new"));
   assert.ok((await b.engine.publishAll()) > 0);
   await eventually(() => assert.deepEqual(a.local.values.get(DEMO), gitPlugin("new")));
+});
+
+test("a host added on the screen is linked at once, and removing it closes the link", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  a.engine.start();
+  b.engine.start();
+  const registrationId = await a.engine.addHost({ connection: "fake://b", label: "Server" });
+  await online(a.engine, "b");
+  const added = a.engine.status().hosts[0];
+  assert.equal(added?.label, "Server");
+  assert.equal(added?.connection, "online");
+  await eventually(() => {
+    const [fromA] = b.engine.status().hosts;
+    assert.equal(fromA?.registrationId, null);
+    assert.equal(fromA?.serverId, "a");
+    assert.equal(fromA?.linkedFromThere, true);
+    assert.equal(fromA?.sync?.status, "online");
+  });
+
+  await a.engine.removeHost(registrationId);
+  assert.deepEqual(a.engine.status().hosts, []);
+  await eventually(() => assert.equal(b.engine.status().hosts[0]?.sync?.status, "offline"));
+});
+
+test("turning a host off closes its link but keeps it in the list", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  const registrationId = network.link("a", "b");
+  a.engine.start();
+  b.engine.start();
+  await online(a.engine, "b");
+
+  await a.engine.updateHost(registrationId, { enabled: false, label: "Old box" });
+  const [entry] = a.engine.status().hosts;
+  assert.equal(entry?.enabled, false);
+  assert.equal(entry?.connection, "disabled");
+  assert.equal(entry?.label, "Old box");
+  assert.equal(entry?.sync, null);
+
+  await a.engine.updateHost(registrationId, { enabled: true });
+  await online(a.engine, "b");
+});
+
+test("a host left out of the chosen hosts stays listed but is not synced", async () => {
+  const network = new Network();
+  const a = host(network, "a", { peers: "selected", selectedPeers: [] });
+  const b = host(network, "b");
+  network.link("a", "b");
+  a.engine.start();
+  b.engine.start();
+  await eventually(() => assert.equal(a.engine.status().hosts[0]?.connection, "online"));
+  const [entry] = a.engine.status().hosts;
+  assert.equal(entry?.selected, false);
+  assert.equal(entry?.sync, null);
+
+  a.engine.configure({ ...DEFAULT_CONFIG, peers: "selected", selectedPeers: ["b"] });
+  await online(a.engine, "b");
+});
+
+test("when the plugin store does not answer, the other store installs wait and all retry with backoff", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  for (const id of ["one", "two", "three"]) a.local.values.set(`plugin/${id}`, registryPlugin("1.0.0"));
+  b.local.storeDown = true;
+  network.link("a", "b");
+  a.engine.start();
+  await a.engine.sync();
+  b.engine.start();
+  await online(a.engine, "b");
+
+  await eventually(() => {
+    const notes = b.engine.status().plugins.map((plugin) => plugin.note);
+    assert.equal(notes.length, 3);
+    for (const note of notes) {
+      assert.equal(note?.tone, "waiting");
+      assert.equal(note?.text, "The plugin store plugins.example.com did not answer");
+      assert.ok(note?.retryAt);
+    }
+  });
+  const firstRound = b.local.attempts.length;
+  assert.equal(
+    new Set(b.local.attempts.slice(0, firstRound)).size,
+    1,
+    "only one install tried while the store is down",
+  );
+  assert.match(
+    b.engine.status().activity[0]?.text ?? "",
+    /The plugin store plugins\.example\.com did not answer\. 3 plugins wait for it\. Next try in \d+ s\./,
+  );
+
+  b.local.storeDown = false;
+  await eventually(() => {
+    for (const id of ["one", "two", "three"])
+      assert.deepEqual(b.local.values.get(`plugin/${id}`), registryPlugin("1.0.0"));
+  });
+  assert.ok(b.engine.status().plugins.every((plugin) => plugin.note === null));
+});
+
+test("a host both sides added is listed once", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  network.link("a", "b");
+  network.link("b", "a");
+  a.engine.start();
+  b.engine.start();
+  await online(a.engine, "b");
+  await eventually(() => {
+    const hosts = a.engine.status().hosts;
+    assert.equal(hosts.length, 1);
+    assert.ok(hosts[0]?.registrationId);
+    assert.equal(hosts[0]?.linkedFromThere, true);
+  });
+});
+
+test("a link the other host ended is closed, not left open", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  network.link("a", "b");
+  a.engine.start();
+  b.engine.start();
+  await online(a.engine, "b");
+  const [connection] = [...network.open];
+  assert.ok(connection);
+
+  connection.endFromPeer();
+  await eventually(() => assert.equal(linkTo(a.engine, "b")?.status, "offline"));
+  await eventually(() => assert.equal(network.open.size, 0));
 });

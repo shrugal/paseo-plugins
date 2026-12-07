@@ -11,20 +11,19 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import React, { useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import {
   PLUGIN_ID,
   publishRpc,
   statusSubscription,
   syncNowRpc,
   type Activity,
-  type PeerStatus,
   type PluginStatus,
   type SyncStatus,
 } from "../shared/contract";
 import { syncSettings, type SyncConfig } from "../shared/settings";
-
-type Styles = ReturnType<typeof makeStyles>;
+import { HostsSection } from "./hosts";
+import { clock, errorText, makeStyles, toggle, type Styles } from "./styles";
 
 export function SyncSettings({ theme }: PluginSurfaceProps) {
   const styles = useMemo(() => makeStyles(theme), [theme]);
@@ -53,7 +52,7 @@ export function SyncSettings({ theme }: PluginSurfaceProps) {
     try {
       toast.show(await action(), { variant: "success" });
     } catch (error) {
-      toast.show(error instanceof Error ? error.message : String(error), { variant: "error" });
+      toast.show(errorText(error), { variant: "error" });
     } finally {
       setBusy(false);
     }
@@ -81,19 +80,6 @@ export function SyncSettings({ theme }: PluginSurfaceProps) {
             disabled={settings.saving || !config.enabled}
             onValueChange={(peers) => update({ peers })}
           />
-          {config.peers === "selected"
-            ? (status?.hosts ?? []).map((host) => (
-                <SettingsSwitch
-                  key={host.serverId}
-                  label={host.label}
-                  value={config.selectedPeers.includes(host.serverId)}
-                  disabled={settings.saving || !config.enabled}
-                  onValueChange={(on) =>
-                    update({ selectedPeers: toggle(config.selectedPeers, host.serverId, on) })
-                  }
-                />
-              ))
-            : null}
           <SettingsAction
             label="Sync now"
             hint="Checks every linked host and retries anything that is waiting."
@@ -111,18 +97,13 @@ export function SyncSettings({ theme }: PluginSurfaceProps) {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Hosts">
-        <SettingsCard>
-          {(status?.peers ?? []).length === 0 ? (
-            <SettingsRow
-              label="No linked hosts yet"
-              hint="Link hosts in Paseo's host settings or with paseo host add, then install Plugin sync on each of them."
-            />
-          ) : (
-            status!.peers.map((peer) => <PeerRow key={peer.serverId} peer={peer} styles={styles} />)
-          )}
-        </SettingsCard>
-      </SettingsSection>
+      <HostsSection
+        status={status}
+        config={config}
+        saving={settings.saving}
+        update={update}
+        styles={styles}
+      />
 
       <SettingsSection title="Plugins">
         <SettingsCard>
@@ -159,27 +140,6 @@ export function SyncSettings({ theme }: PluginSurfaceProps) {
   );
 }
 
-function PeerRow({ peer, styles }: { peer: PeerStatus; styles: Styles }) {
-  const direction = peer.direction === "outgoing" ? "Linked from this host" : "Linked from that host";
-  const synced = peer.lastSync ? ` · last sync ${clock(peer.lastSync)}` : "";
-  return (
-    <SettingsRow
-      label={peer.label}
-      hint={`${direction}${synced}`}
-      error={peer.status === "error" ? peer.detail : null}
-    >
-      <Text style={styles.muted}>{PEER_STATE[peer.status]}</Text>
-    </SettingsRow>
-  );
-}
-
-const PEER_STATE: Record<PeerStatus["status"], string> = {
-  online: "Online",
-  connecting: "Connecting…",
-  offline: "Offline",
-  error: "Not syncing",
-};
-
 function PluginRows({
   plugin,
   config,
@@ -207,10 +167,8 @@ function PluginRows({
     <>
       <SettingsSwitch
         label={name}
-        hint={
-          self ? "Updates Plugin sync itself on linked hosts. Its own settings always stay here." : undefined
-        }
-        error={plugin.waiting}
+        hint={pluginHint(plugin, self)}
+        error={plugin.note?.tone === "error" ? noteText(plugin.note) : null}
         value={synced}
         disabled={saving}
         onValueChange={setSynced}
@@ -233,6 +191,18 @@ function PluginRows({
         : null}
     </>
   );
+}
+
+function pluginHint(plugin: PluginStatus, self: boolean): string | undefined {
+  const parts = [
+    self ? "Updates Plugin sync itself on linked hosts. Its own settings always stay here." : null,
+    plugin.note && plugin.note.tone !== "error" ? noteText(plugin.note) : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(" ") : undefined;
+}
+
+function noteText(note: NonNullable<PluginStatus["note"]>): string {
+  return note.retryAt ? `${note.text}. Next try at ${clock(note.retryAt, true)}.` : note.text;
 }
 
 function FieldRules({
@@ -298,31 +268,8 @@ export function parseRules(text: string): string[] {
   ];
 }
 
-function toggle(list: readonly string[], value: string, include: boolean): string[] {
-  const rest = list.filter((item) => item !== value);
-  return include ? [...rest, value] : rest;
-}
-
 function stateError(status: SyncStatus | null, live: ReturnType<typeof useSubscription>): string | null {
   if (live.status === "error") return live.error.message;
   if (status?.state === "error") return status.error ?? "Plugin sync failed to start";
   return null;
-}
-
-function clock(time: number): string {
-  return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function makeStyles(theme: PluginTheme) {
-  const { colors } = theme;
-  return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.surface0 },
-    scroll: { padding: 12, gap: 12 },
-    text: { color: colors.foreground, fontSize: 13, lineHeight: 18, flexShrink: 1 },
-    muted: { color: colors.foregroundMuted, fontSize: 13 },
-    error: { color: colors.statusDanger, fontSize: 13 },
-    activity: { padding: 12, gap: 6 },
-    activityRow: { flexDirection: "row", gap: 10 },
-    time: { color: colors.foregroundMuted, fontSize: 12, lineHeight: 18, fontVariant: ["tabular-nums"] },
-  });
 }

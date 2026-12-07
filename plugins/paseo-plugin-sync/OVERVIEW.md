@@ -17,9 +17,9 @@ Plugin sync's own settings always stay on each host.
 
 ## How it works
 
-- **No central server.** Hosts talk over the links you already set up in Paseo's host settings or with
-  `paseo host add`, with Paseo's own pairing and encryption. A change reaches hosts that are only linked
-  through another host, too.
+- **No central server.** Hosts talk over Paseo's own host links, with Paseo's pairing and encryption. A
+  link in one direction is enough, and a change reaches hosts that are only linked through another host,
+  too.
 - **The newest change wins.** Every plugin and every settings group carries a timestamp. When two hosts
   changed the same thing, the later change replaces the other. Nothing is merged.
 - **Existing setups.** What a host already has when you turn Plugin sync on counts as older than any
@@ -33,10 +33,19 @@ Plugin sync's own settings always stay on each host.
 
 Requires Paseo 0.19.0 or later.
 
-1. Link your hosts in Paseo's host settings, or run `paseo host add <connection>` on one of them.
-2. Install Plugin sync on each host.
-3. Open **Settings → Plugin sync** to see the linked hosts, choose which plugins and settings to sync,
-   and follow what was sent and applied.
+1. Install Plugin sync on each host.
+2. On one host, open **Settings → Plugin sync** and choose **Copy** next to **This host's pairing link**.
+3. On another host, paste it under **Connect**. A `host:port` or `ssh://` address works too, and so do
+   links added in Paseo's host settings or with `paseo host add`.
+4. Choose which plugins and settings to sync, and follow what was sent and applied.
+
+## Managing hosts
+
+**Hosts** lists every host this one syncs with, each once, marked **Outbound** when it was added here
+and **Inbound** when it added this host, as in Paseo's own host list. For outbound hosts you see whether
+Paseo is connected and whether Plugin sync runs there, and you can rename a host, turn its connection off
+without removing it, or remove it. Removing a host only ends the link: plugins and settings on both hosts
+stay as they are. Inbound hosts show their sync state and are renamed or removed on their side. New hosts are added under **Connect**, below the list.
 
 ## Choosing what syncs
 
@@ -53,6 +62,10 @@ Requires Paseo 0.19.0 or later.
   other plugins' settings on its own host. It uses client calls Paseo does not publish for plugins yet,
   so a Paseo update can break it.
 - Installing a plugin runs its code on every linked host. Only link hosts you trust the same way.
+- A pairing link lets anyone who has it connect to the host. Share it only with your own machines.
+- When the plugin store or a download does not answer, Plugin sync tries again after 10 seconds, then
+  waits twice as long each time, up to 5 minutes. While the store is down it tries one store plugin per
+  round, and the others wait. **Sync now** retries at once.
 - Settings from a different plugin version wait until both hosts run the same version.
 - A removal is remembered for 90 days. A host that was offline for longer can bring the plugin back.
 - State lives in `plugin-data/plugin-sync/state.json` in Paseo's home folder.

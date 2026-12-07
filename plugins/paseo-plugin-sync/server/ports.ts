@@ -18,9 +18,19 @@ export interface LocalPort {
 export class WaitingError extends Error {}
 
 export interface HostInfo {
-  serverId: string;
+  registrationId: string;
+  serverId: string | null;
   label: string;
-  online: boolean;
+  target: string;
+  enabled: boolean;
+  status: "online" | "connecting" | "offline" | "error" | "disabled";
+  error: string | null;
+  lastOnlineAt: string | null;
+}
+
+export interface HostChanges {
+  label?: string | null;
+  enabled?: boolean;
 }
 
 export interface PeerConnection {
@@ -34,6 +44,10 @@ export interface PeerConnection {
 export interface PeerTransport {
   hosts(): Promise<HostInfo[]>;
   connect(serverId: string): Promise<PeerConnection>;
+  addHost(input: { connection: string; label?: string }): Promise<string>;
+  updateHost(registrationId: string, changes: HostChanges): Promise<void>;
+  removeHost(registrationId: string): Promise<void>;
+  pairingLink(): Promise<{ url: string; relayEnabled: boolean }>;
 }
 
 export interface StatePort {

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { exchangeRpc, feedSubscription, PLUGIN_ID, pushRpc, type Peer } from "../shared/contract";
 import type { Entry } from "./entries";
 import type { UpdateSelection } from "./plan";
-import type { HostInfo, PeerConnection, PeerTransport } from "./ports";
+import type { HostChanges, HostInfo, PeerConnection, PeerTransport } from "./ports";
 import type { Digest } from "./replica";
 import type { ListedPlugin } from "./snapshot";
 
@@ -31,9 +31,20 @@ export interface UpdatePreview {
   error?: string;
 }
 
+export interface HostSummary {
+  registrationId: string;
+  serverId: string | null;
+  label: string | null;
+  enabled: boolean;
+  status: HostInfo["status"];
+  targetDescription: string;
+  lastOnlineAt: string | null;
+  error: { code: string; message: string } | null;
+}
+
 export interface HostDirectory {
   self: Peer;
-  hosts: { serverId: string | null; label: string | null; enabled: boolean; status: string }[];
+  hosts: HostSummary[];
 }
 
 export interface DaemonClientLike {
@@ -53,6 +64,10 @@ export interface DaemonClientLike {
   invokePluginRpc(pluginId: string, method: string, input: unknown): Promise<unknown>;
   observePluginRpc(pluginId: string, method: string, input: unknown): OwnedSubscriptionLike;
   listHosts(): Promise<HostDirectory>;
+  addHost(input: { connection: string; label?: string }): Promise<HostSummary>;
+  updateHost(registrationId: string, patch: HostChanges): Promise<HostSummary>;
+  removeHost(registrationId: string): Promise<void>;
+  getDaemonPairingOffer(): Promise<{ url: string; relayEnabled: boolean }>;
   openHostRoute(serverId: string, scopeId: string): Promise<string>;
 }
 
@@ -132,11 +147,38 @@ export class DaemonPeerTransport implements PeerTransport {
 
   async hosts(): Promise<HostInfo[]> {
     const directory = await this.local.listHosts();
-    return directory.hosts.flatMap((host) =>
-      host.serverId && host.enabled
-        ? [{ serverId: host.serverId, label: host.label ?? host.serverId, online: host.status === "online" }]
-        : [],
-    );
+    return directory.hosts.map((host) => ({
+      registrationId: host.registrationId,
+      serverId: host.serverId,
+      label: host.label ?? host.targetDescription,
+      target: host.targetDescription,
+      enabled: host.enabled,
+      status: host.status,
+      error: host.error?.message ?? null,
+      lastOnlineAt: host.lastOnlineAt,
+    }));
+  }
+
+  async addHost(input: { connection: string; label?: string }): Promise<string> {
+    return (await this.local.addHost(input)).registrationId;
+  }
+
+  async updateHost(registrationId: string, changes: HostChanges): Promise<void> {
+    await this.local.updateHost(registrationId, changes);
+  }
+
+  async removeHost(registrationId: string): Promise<void> {
+    await this.local.removeHost(registrationId);
+  }
+
+  async pairingLink(): Promise<{ url: string; relayEnabled: boolean }> {
+    const offer = await this.local.getDaemonPairingOffer();
+    if (!offer.url) {
+      throw new Error(
+        "This host has no pairing link while its relay is off. Add it by address, as host:port.",
+      );
+    }
+    return { url: offer.url, relayEnabled: offer.relayEnabled };
   }
 
   async connect(serverId: string): Promise<PeerConnection> {
@@ -164,6 +206,7 @@ class DaemonPeerConnection implements PeerConnection {
   private readonly client: DaemonClientLike;
   private finish: (reason: string | null) => void = () => undefined;
   private feedSubscription: OwnedSubscriptionLike | null = null;
+  private closing: Promise<void> | null = null;
   private stopStatus: () => void;
 
   constructor(client: DaemonClientLike) {
@@ -207,7 +250,12 @@ class DaemonPeerConnection implements PeerConnection {
     await subscription.ready;
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    this.closing ??= this.shutdown();
+    return this.closing;
+  }
+
+  private async shutdown(): Promise<void> {
     this.stopStatus();
     this.finish("Closed");
     await this.feedSubscription?.release().catch(() => undefined);

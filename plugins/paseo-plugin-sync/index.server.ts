@@ -3,6 +3,10 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   exchangeRpc,
   feedSubscription,
+  hostAddRpc,
+  hostRemoveRpc,
+  hostUpdateRpc,
+  pairingLinkRpc,
   publishRpc,
   pushRpc,
   statusSubscription,
@@ -28,6 +32,24 @@ export default function contribute(server: PluginServerContext): PluginCleanup {
     await runtime.syncNow();
     return { ok: true as const };
   });
+  server.handle(hostAddRpc, async (input) => ({
+    registrationId: await runtime.addHost({
+      connection: input.connection,
+      ...(input.label ? { label: input.label } : {}),
+    }),
+  }));
+  server.handle(hostUpdateRpc, async ({ registrationId, label, enabled }) => {
+    await runtime.updateHost(registrationId, {
+      ...(label !== undefined ? { label: label || null } : {}),
+      ...(enabled !== undefined ? { enabled } : {}),
+    });
+    return { ok: true as const };
+  });
+  server.handle(hostRemoveRpc, async ({ registrationId }) => {
+    await runtime.removeHost(registrationId);
+    return { ok: true as const };
+  });
+  server.handle(pairingLinkRpc, () => runtime.pairingLink());
   runtime.start();
   return () => runtime.stop();
 }

@@ -12,6 +12,7 @@ import {
 import { SyncEngine } from "./engine";
 import type { Entry } from "./entries";
 import { DaemonLocal } from "./local";
+import type { HostChanges } from "./ports";
 import { Replica, type Digest } from "./replica";
 import { loadState, StateFile } from "./store";
 
@@ -70,6 +71,22 @@ export class SyncRuntime {
 
   syncNow(): Promise<void> {
     return this.ready().syncNow();
+  }
+
+  addHost(input: { connection: string; label?: string }): Promise<string> {
+    return this.ready().addHost(input);
+  }
+
+  updateHost(registrationId: string, changes: HostChanges): Promise<void> {
+    return this.ready().updateHost(registrationId, changes);
+  }
+
+  removeHost(registrationId: string): Promise<void> {
+    return this.ready().removeHost(registrationId);
+  }
+
+  pairingLink(): Promise<{ url: string; relayEnabled: boolean }> {
+    return this.ready().pairingLink();
   }
 
   watchStatus(listener: (status: SyncStatus) => void): () => void {
@@ -138,7 +155,7 @@ export class SyncRuntime {
       state,
       error: this.failure,
       self: null,
-      peers: [],
+      canManageHosts: false,
       hosts: [],
       plugins: [],
       activity: [],

@@ -40,13 +40,24 @@ export const feedSubscription = defineSubscription({
   event: z.object({ entries: z.array(entrySchema) }),
 });
 
-export const peerStatusSchema = z.object({
-  serverId: z.string(),
-  label: z.string(),
-  direction: z.enum(["outgoing", "incoming"]),
+export const linkStatusSchema = z.object({
   status: z.enum(["online", "connecting", "offline", "error"]),
   detail: z.string().nullable(),
   lastSync: z.number().nullable(),
+});
+
+export const hostStatusSchema = z.object({
+  registrationId: z.string().nullable(),
+  serverId: z.string().nullable(),
+  label: z.string(),
+  target: z.string().nullable(),
+  enabled: z.boolean(),
+  connection: z.enum(["online", "connecting", "offline", "error", "disabled"]),
+  error: z.string().nullable(),
+  lastOnlineAt: z.string().nullable(),
+  selected: z.boolean(),
+  sync: linkStatusSchema.nullable(),
+  linkedFromThere: z.boolean(),
 });
 
 export const pluginStatusSchema = z.object({
@@ -55,7 +66,13 @@ export const pluginStatusSchema = z.object({
   installed: z.boolean(),
   mode: z.enum(["synced", "excluded", "local"]),
   settings: z.array(z.object({ id: z.string(), excluded: z.boolean(), fields: z.array(z.string()) })),
-  waiting: z.string().nullable(),
+  note: z
+    .object({
+      text: z.string(),
+      tone: z.enum(["busy", "waiting", "error"]),
+      retryAt: z.number().nullable(),
+    })
+    .nullable(),
 });
 
 export const activitySchema = z.object({
@@ -68,8 +85,8 @@ export const statusSchema = z.object({
   state: z.enum(["starting", "running", "off", "error"]),
   error: z.string().nullable(),
   self: peerSchema.nullable(),
-  peers: z.array(peerStatusSchema),
-  hosts: z.array(z.object({ serverId: z.string(), label: z.string(), selected: z.boolean() })),
+  canManageHosts: z.boolean(),
+  hosts: z.array(hostStatusSchema),
   plugins: z.array(pluginStatusSchema),
   activity: z.array(activitySchema),
 });
@@ -92,8 +109,40 @@ export const syncNowRpc = defineRpc({
   output: z.object({ ok: z.literal(true) }),
 });
 
+export const hostAddRpc = defineRpc({
+  name: "hosts.add",
+  input: z.object({
+    connection: z.string().trim().min(1).max(4096),
+    label: z.string().trim().max(256).optional(),
+  }),
+  output: z.object({ registrationId: z.string() }),
+});
+
+export const hostUpdateRpc = defineRpc({
+  name: "hosts.update",
+  input: z.object({
+    registrationId: z.string().min(1),
+    label: z.string().trim().max(256).nullable().optional(),
+    enabled: z.boolean().optional(),
+  }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const hostRemoveRpc = defineRpc({
+  name: "hosts.remove",
+  input: z.object({ registrationId: z.string().min(1) }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const pairingLinkRpc = defineRpc({
+  name: "hosts.pairing-link",
+  input: z.object({}),
+  output: z.object({ url: z.string(), relayEnabled: z.boolean() }),
+});
+
 export type Peer = z.infer<typeof peerSchema>;
-export type PeerStatus = z.infer<typeof peerStatusSchema>;
+export type LinkStatus = z.infer<typeof linkStatusSchema>;
+export type HostStatus = z.infer<typeof hostStatusSchema>;
 export type PluginStatus = z.infer<typeof pluginStatusSchema>;
 export type Activity = z.infer<typeof activitySchema>;
 export type SyncStatus = z.infer<typeof statusSchema>;

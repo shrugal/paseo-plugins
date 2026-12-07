@@ -1,20 +1,29 @@
 import {
   PLUGIN_ID,
   type Activity,
+  type HostStatus,
+  type LinkStatus,
   type Peer,
-  type PeerStatus,
   type PluginStatus,
   type SyncStatus,
 } from "../shared/contract";
 import { syncSettings, type SyncConfig } from "../shared/settings";
 import { isObject, isRemoved, parseKey, Scope, type Entry } from "./entries";
-import type { HostInfo, LocalPort, LocalView, PeerConnection, PeerTransport, StatePort } from "./ports";
-import { WaitingError } from "./ports";
+import type {
+  HostChanges,
+  HostInfo,
+  LocalPort,
+  LocalView,
+  PeerConnection,
+  PeerTransport,
+  StatePort,
+} from "./ports";
+import { cleanMessage, describeFailure, retryDelay, type FailureKind } from "./failures";
 import type { Digest, Replica } from "./replica";
 
 const RESCAN_MS = 5 * 60_000;
 const HOSTS_MS = 15_000;
-const RETRY_MS = 60_000;
+const RETRY_MS = 10_000;
 const DEBOUNCE_MS = 250;
 const TOMBSTONE_MS = 90 * 86_400_000;
 const ACTIVITY_LIMIT = 40;
@@ -29,6 +38,7 @@ export interface EngineOptions {
   config: SyncConfig;
   now?: () => number;
   debounceMs?: number;
+  retryMs?: number;
 }
 
 interface Link {
@@ -49,6 +59,9 @@ interface Failure {
   stamp: string;
   until: number;
   reason: string;
+  kind: FailureKind;
+  store: string | null;
+  attempts: number;
 }
 
 export class SyncEngine {
@@ -59,6 +72,7 @@ export class SyncEngine {
   private readonly store: StatePort;
   private readonly now: () => number;
   private readonly debounceMs: number;
+  private readonly retryMs: number;
   private readonly links = new Map<string, Link>();
   private readonly subscribers = new Set<Subscriber>();
   private readonly inbound = new Map<string, { peer: Peer; lastSync: number }>();
@@ -67,6 +81,7 @@ export class SyncEngine {
   private readonly activity: Activity[] = [];
   private config: SyncConfig;
   private view: LocalView | null = null;
+  private applying: Entry | null = null;
   private hosts: HostInfo[] = [];
   private queue: Promise<void> = Promise.resolve();
   private pendingCycle: ReturnType<typeof setTimeout> | null = null;
@@ -84,6 +99,7 @@ export class SyncEngine {
     this.config = options.config;
     this.now = options.now ?? Date.now;
     this.debounceMs = options.debounceMs ?? DEBOUNCE_MS;
+    this.retryMs = options.retryMs ?? RETRY_MS;
   }
 
   start(): void {
@@ -184,39 +200,89 @@ export class SyncEngine {
   }
 
   status(): SyncStatus {
-    const peers: PeerStatus[] = [...this.links.values()].map((link) => ({
-      serverId: link.serverId,
-      label: link.label,
-      direction: "outgoing",
-      status: link.status,
-      detail: link.detail,
-      lastSync: link.lastSync,
-    }));
-    for (const { peer, lastSync } of this.inbound.values()) {
-      if (this.links.has(peer.serverId)) continue;
-      const online = [...this.subscribers].some((subscriber) => subscriber.peer.serverId === peer.serverId);
-      peers.push({
+    const registered = new Set<string>();
+    const hosts: HostStatus[] = this.hosts.map((host) => {
+      if (host.serverId) registered.add(host.serverId);
+      return {
+        registrationId: host.registrationId,
+        serverId: host.serverId,
+        label: host.label,
+        target: host.target,
+        enabled: host.enabled,
+        connection: host.status,
+        error: host.error,
+        lastOnlineAt: host.lastOnlineAt,
+        selected: host.serverId ? this.wants(host.serverId) : this.config.peers === "all",
+        sync: host.serverId ? this.linkState(host.serverId) : null,
+        linkedFromThere: host.serverId ? this.inbound.has(host.serverId) : false,
+      };
+    });
+    const others = [...this.inbound.values()]
+      .filter(({ peer }) => !registered.has(peer.serverId))
+      .sort((a, b) => a.peer.label.localeCompare(b.peer.label));
+    for (const { peer } of others) {
+      const sync = this.linkState(peer.serverId);
+      hosts.push({
+        registrationId: null,
         serverId: peer.serverId,
         label: peer.label,
-        direction: "incoming",
-        status: online ? "online" : "offline",
-        detail: null,
-        lastSync,
+        target: null,
+        enabled: true,
+        connection: sync?.status === "online" ? "online" : "offline",
+        error: null,
+        lastOnlineAt: null,
+        selected: true,
+        sync,
+        linkedFromThere: true,
       });
     }
     return {
       state: this.config.enabled ? "running" : "off",
       error: null,
       self: this.self,
-      peers,
-      hosts: this.hosts.map((host) => ({
-        serverId: host.serverId,
-        label: host.label,
-        selected: this.wants(host.serverId),
-      })),
+      canManageHosts: this.transport !== null,
+      hosts,
       plugins: this.pluginStatuses(),
       activity: [...this.activity].reverse(),
     };
+  }
+
+  private linkState(serverId: string): LinkStatus | null {
+    const link = this.links.get(serverId);
+    const inbound = this.inbound.get(serverId);
+    const inboundOnline = [...this.subscribers].some((subscriber) => subscriber.peer.serverId === serverId);
+    if (link?.status === "online" || (link && !inboundOnline)) {
+      return { status: link.status, detail: link.detail, lastSync: latest(link.lastSync, inbound?.lastSync) };
+    }
+    if (!inbound) return null;
+    return {
+      status: inboundOnline ? "online" : "offline",
+      detail: null,
+      lastSync: latest(link?.lastSync, inbound.lastSync),
+    };
+  }
+
+  async addHost(input: { connection: string; label?: string }): Promise<string> {
+    const registrationId = await this.requireTransport().addHost(input);
+    this.note(`Added host ${input.label || input.connection.slice(0, 60)}`, "good");
+    await this.refreshHosts();
+    return registrationId;
+  }
+
+  async updateHost(registrationId: string, changes: HostChanges): Promise<void> {
+    await this.requireTransport().updateHost(registrationId, changes);
+    await this.refreshHosts();
+  }
+
+  async removeHost(registrationId: string): Promise<void> {
+    const host = this.hosts.find((candidate) => candidate.registrationId === registrationId);
+    await this.requireTransport().removeHost(registrationId);
+    this.note(`Removed host ${host?.label ?? registrationId}`, "warn");
+    await this.refreshHosts();
+  }
+
+  pairingLink(): Promise<{ url: string; relayEnabled: boolean }> {
+    return this.requireTransport().pairingLink();
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -252,16 +318,34 @@ export class SyncEngine {
       const batch = plugins.length > 0 ? plugins : pending;
       if (batch.length === 0) break;
       let applied = 0;
+      let storeDown: Failure | null = null;
+      let skipped = 0;
       for (const entry of batch) {
+        if (storeDown && usesStore(entry)) {
+          this.failures.set(entry.key, { ...storeDown, stamp: stampId(entry) });
+          skipped += 1;
+          continue;
+        }
+        this.applying = entry;
+        this.emitStatus();
         try {
           await this.local.apply(entry, view, scope);
           this.failures.delete(entry.key);
           applied += 1;
           this.note(`Applied ${describe([entry], view)}`, "good");
         } catch (error) {
-          this.fail(entry, error);
+          const failure = this.fail(entry, error);
+          if (failure.store) storeDown = failure;
+        } finally {
+          this.applying = null;
         }
       }
+      if (storeDown) {
+        const waiting = skipped > 0 ? ` ${skipped + 1} plugins wait for it.` : "";
+        const seconds = Math.max(1, Math.round((storeDown.until - this.now()) / 1000));
+        this.note(`${storeDown.reason}.${waiting} Next try in ${seconds} s.`, "warn");
+      }
+      this.armRetry();
       if (applied === 0) break;
     }
     this.replica.prune(TOMBSTONE_MS);
@@ -318,19 +402,20 @@ export class SyncEngine {
       return;
     }
     this.hosts = hosts;
-    const wanted = new Map(
-      hosts
-        .filter((host) => this.config.enabled && this.wants(host.serverId))
-        .map((host) => [host.serverId, host]),
-    );
+    const wanted = new Map<string, HostInfo>();
+    for (const host of hosts) {
+      if (host.serverId && host.enabled && this.config.enabled && this.wants(host.serverId)) {
+        wanted.set(host.serverId, host);
+      }
+    }
     for (const [serverId, link] of this.links) {
       if (wanted.has(serverId)) continue;
       this.links.delete(serverId);
       void link.connection?.close().catch(() => undefined);
     }
-    for (const host of wanted.values()) {
-      const link = this.links.get(host.serverId) ?? {
-        serverId: host.serverId,
+    for (const [serverId, host] of wanted) {
+      const link = this.links.get(serverId) ?? {
+        serverId,
         label: host.label,
         status: "offline" as const,
         detail: null,
@@ -338,9 +423,9 @@ export class SyncEngine {
         connection: null,
       };
       link.label = host.label;
-      this.links.set(host.serverId, link);
+      this.links.set(serverId, link);
       if (link.status === "online" || link.status === "connecting") continue;
-      if (!host.online) {
+      if (host.status !== "online") {
         link.status = "offline";
         continue;
       }
@@ -364,6 +449,7 @@ export class SyncEngine {
       const current = connection;
       link.connection = current;
       void current.closed.then((reason) => {
+        void current.close().catch(() => undefined);
         if (link.connection !== current) return;
         link.connection = null;
         link.status = "offline";
@@ -414,6 +500,11 @@ export class SyncEngine {
     this.emitStatus();
   }
 
+  private requireTransport(): PeerTransport {
+    if (!this.transport) throw new Error("This Paseo version cannot link hosts");
+    return this.transport;
+  }
+
   private wants(serverId: string): boolean {
     return this.config.peers === "all" || this.config.selectedPeers.includes(serverId);
   }
@@ -432,23 +523,47 @@ export class SyncEngine {
     return !failure || failure.stamp !== stampId(entry) || failure.until <= this.now();
   }
 
-  private fail(entry: Entry, error: unknown): void {
-    const reason = message(error);
+  private fail(entry: Entry, error: unknown): Failure {
+    const info = describeFailure(error);
     const previous = this.failures.get(entry.key);
-    this.failures.set(entry.key, { stamp: stampId(entry), until: this.now() + RETRY_MS, reason });
-    if (previous?.reason !== reason) {
-      const waiting = error instanceof WaitingError;
+    const stamp = stampId(entry);
+    const attempts = previous?.stamp === stamp && previous.kind === info.kind ? previous.attempts + 1 : 1;
+    const failure: Failure = {
+      stamp,
+      kind: info.kind,
+      reason: info.reason,
+      store: info.store,
+      attempts,
+      until: this.now() + retryDelay(info.kind, attempts, this.retryMs),
+    };
+    this.failures.set(entry.key, failure);
+    if (!info.store && previous?.reason !== info.reason) {
+      const waiting = info.kind !== "error";
       this.note(
-        `${waiting ? "Waiting" : "Could not apply"}: ${describe([entry], this.view)}: ${reason}`,
+        `${waiting ? "Waiting" : "Could not apply"}: ${describe([entry], this.view)}: ${info.reason}`,
         waiting ? "warn" : "bad",
       );
     }
-    if (!this.retry && !this.stopped) {
-      this.retry = setTimeout(() => {
+    return failure;
+  }
+
+  private armRetry(): void {
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
+    if (this.stopped) return;
+    let next: number | null = null;
+    for (const failure of this.failures.values()) {
+      if (failure.kind === "waiting") continue;
+      next = next === null ? failure.until : Math.min(next, failure.until);
+    }
+    if (next === null) return;
+    this.retry = setTimeout(
+      () => {
         this.retry = null;
         this.schedule(0);
-      }, RETRY_MS);
-    }
+      },
+      Math.max(0, next - this.now()),
+    );
   }
 
   private note(text: string, tone: Activity["tone"]): void {
@@ -499,19 +614,48 @@ export class SyncEngine {
           installed,
           mode,
           settings,
-          waiting: this.waiting(id, installed, mode),
+          note: this.pluginNote(id, installed, mode),
         };
       });
   }
 
-  private waiting(id: string, installed: boolean, mode: PluginStatus["mode"]): string | null {
-    for (const [key, failure] of this.failures) {
-      const parsed = parseKey(key);
-      if (parsed?.pluginId === id) return failure.reason;
+  private pluginNote(id: string, installed: boolean, mode: PluginStatus["mode"]): PluginStatus["note"] {
+    const applying = this.applying;
+    if (applying && parseKey(applying.key)?.pluginId === id) {
+      return { text: applyingText(applying, installed), tone: "busy", retryAt: null };
     }
-    if (mode === "synced" && !installed) return "Not installed here yet";
+    for (const [key, failure] of this.failures) {
+      if (parseKey(key)?.pluginId !== id) continue;
+      return {
+        text: failure.reason,
+        tone: failure.kind === "error" ? "error" : "waiting",
+        retryAt: failure.kind === "waiting" ? null : failure.until,
+      };
+    }
+    if (mode === "synced" && !installed)
+      return { text: "Not installed here yet", tone: "waiting", retryAt: null };
     return null;
   }
+}
+
+function usesStore(entry: Entry): boolean {
+  const value = entry.value;
+  return (
+    parseKey(entry.key)?.type === "plugin" &&
+    isObject(value) &&
+    isObject(value.source) &&
+    !!value.source.registry
+  );
+}
+
+function applyingText(entry: Entry, installed: boolean): string {
+  if (parseKey(entry.key)?.type === "settings") return "Saving settings…";
+  if (isRemoved(entry.value)) return "Removing…";
+  return installed ? "Updating…" : "Installing…";
+}
+
+function latest(a: number | null | undefined, b: number | null | undefined): number | null {
+  return Math.max(a ?? 0, b ?? 0) || null;
 }
 
 function stampId(entry: Entry): string {
@@ -540,5 +684,5 @@ function shortRevision(revision: string): string {
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return cleanMessage(error);
 }
