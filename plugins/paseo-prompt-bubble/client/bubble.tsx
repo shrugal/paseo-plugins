@@ -1,7 +1,7 @@
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import type { PromptBubbleData } from "../shared/contract";
 import { type AnnotationSegment, isLongQuote, parsePrompt, splitCodeBlocks } from "./blocks";
 import { mixColors } from "./colors";
@@ -18,6 +18,17 @@ const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
  * the same contrast inline code has against the page in a reply.
  */
 const BUBBLE_LIFT = 0.08;
+
+/**
+ * Lets a run with no break in it, such as a long list of IDs, wrap at any character. Paseo's Markdown
+ * sets no word breaking on the web, and the rule is inherited. Native text already breaks such runs.
+ */
+const WRAP_ANYWHERE = Platform.OS === "web" ? ({ overflowWrap: "anywhere" } as object) : null;
+
+const CODE_LINE_HEIGHT = 18;
+const CODE_PADDING = 12;
+/** A code block taller than this many lines scrolls inside the bubble. */
+const CODE_MAX_LINES = 20;
 
 /** A prompt, right-aligned like Paseo's own bubble, with Markdown, images and annotation quotes. */
 export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props) {
@@ -37,16 +48,21 @@ export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props)
     <View style={{ flexDirection: "row", justifyContent: "flex-end", marginVertical: 8 }}>
       <View style={{ alignItems: "flex-end", maxWidth: layout.compact ? "92%" : "80%", gap: 4 }}>
         <View
-          style={{
-            backgroundColor: mixColors(theme.colors.surface2, theme.colors.foreground, BUBBLE_LIFT),
-            borderRadius: 18,
-            borderTopRightRadius: 4,
-            paddingHorizontal: 16,
-            paddingVertical: 12,
-            gap: 10,
-            minWidth: 0,
-            flexShrink: 1,
-          }}
+          style={[
+            {
+              backgroundColor: mixColors(theme.colors.surface2, theme.colors.foreground, BUBBLE_LIFT),
+              borderRadius: 18,
+              borderTopRightRadius: 4,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+              gap: 10,
+              minWidth: 0,
+              // A line with no break in it would otherwise widen the bubble past its column.
+              maxWidth: "100%",
+              flexShrink: 1,
+            },
+            WRAP_ANYWHERE,
+          ]}
         >
           {images.length > 0 ? <PromptImages images={images} theme={theme} /> : null}
           {segments.map((segment, index) =>
@@ -86,6 +102,7 @@ function RichText({ text, theme }: { text: string; theme: Theme }) {
   );
 }
 
+/** Code without wrapping: long lines scroll sideways, and more than `CODE_MAX_LINES` lines scroll down. */
 function CodeBlock({ code, theme, numberOfLines }: { code: string; theme: Theme; numberOfLines?: number }) {
   return (
     <View
@@ -94,16 +111,28 @@ function CodeBlock({ code, theme, numberOfLines }: { code: string; theme: Theme;
         borderColor: theme.colors.border,
         borderWidth: 1,
         borderRadius: 8,
-        padding: 12,
+        overflow: "hidden",
       }}
     >
-      <Text
-        selectable
-        numberOfLines={numberOfLines}
-        style={{ color: theme.colors.foreground, fontFamily: MONOSPACE, fontSize: 12, lineHeight: 18 }}
+      <ScrollView
+        nestedScrollEnabled
+        style={{ maxHeight: CODE_MAX_LINES * CODE_LINE_HEIGHT + 2 * CODE_PADDING }}
       >
-        {code}
-      </Text>
+        <ScrollView horizontal nestedScrollEnabled contentContainerStyle={{ padding: CODE_PADDING }}>
+          <Text
+            selectable
+            numberOfLines={numberOfLines}
+            style={{
+              color: theme.colors.foreground,
+              fontFamily: MONOSPACE,
+              fontSize: 12,
+              lineHeight: CODE_LINE_HEIGHT,
+            }}
+          >
+            {code}
+          </Text>
+        </ScrollView>
+      </ScrollView>
     </View>
   );
 }
