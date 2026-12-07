@@ -1,7 +1,7 @@
 {
   "name": "@5h0ov/paseo-quick-chat",
   "version": "0.3.0",
-  "description": "Chat with an agent without picking a project, and connect the chat to a project later.",
+  "description": "Chat with an agent without picking a project, switch hosts from the chat, and connect the chat to a project later.",
   "keywords": [
     "paseo",
     "paseo-plugin",

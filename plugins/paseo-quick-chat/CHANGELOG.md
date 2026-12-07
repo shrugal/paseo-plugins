@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A host dropdown at the top right of the Quick chats screen: it shows the host whose chats are open and opens the Quick chats of another connected host. It looks like Paseo's own host picker, with a status dot and latency per host.
+- Requires Paseo 0.19.0 or later.
+
 ## 0.3.0 (2026-12-05)
 
 - Requires Paseo 0.17.1 or later.

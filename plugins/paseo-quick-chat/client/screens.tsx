@@ -10,6 +10,7 @@ type Rpc = PluginClientContext["rpc"];
 export const CHATS_SCREEN = "chats";
 export const OPEN_AGENT_SCREEN = "open-agent";
 export const CONNECT_SCREEN = "connect";
+export const OPEN_WORKSPACE_SCREEN = "open-workspace";
 
 /** Popovers and commands can't navigate, but a screen can: this one just forwards to the agent. */
 export function OpenAgentScreen({ theme, params, navigation }: PluginScreenProps) {
@@ -21,6 +22,20 @@ export function OpenAgentScreen({ theme, params, navigation }: PluginScreenProps
   return (
     <View style={{ padding: 20 }}>
       <Text style={text.muted}>{agentId ? "Opening the agent…" : "Nothing to open."}</Text>
+    </View>
+  );
+}
+
+/** Forwards to a workspace, on another host when `serverId` is given: the host switcher's way there. */
+export function OpenWorkspaceScreen({ theme, params, navigation }: PluginScreenProps) {
+  const text = useText(theme);
+  const { workspaceId, serverId } = params;
+  useEffect(() => {
+    if (workspaceId) navigation?.openWorkspace({ workspaceId, ...(serverId ? { serverId } : {}) });
+  }, [workspaceId, serverId, navigation]);
+  return (
+    <View style={{ padding: 20 }}>
+      <Text style={text.muted}>{workspaceId ? "Opening Quick chats…" : "Nothing to open."}</Text>
     </View>
   );
 }

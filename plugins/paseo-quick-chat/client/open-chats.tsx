@@ -10,7 +10,7 @@ type Rpc = PluginClientContext["rpc"];
  * The sidebar entry: sets up the Quick chats workspace if needed, then hands over to Paseo's own
  * workspace view, so chats use the native new-agent tab and chat UI.
  */
-export function OpenChats({ theme, navigation, rpc }: PluginSurfaceProps & { rpc: Rpc }) {
+export function OpenChats({ theme, navigation, rpc, onOpened }: PluginSurfaceProps & { rpc: Rpc; onOpened?(workspaceId: string): void }) {
   const text = useText(theme);
   const [error, setError] = useState<string | null>(null);
 
@@ -18,12 +18,13 @@ export function OpenChats({ theme, navigation, rpc }: PluginSurfaceProps & { rpc
     setError(null);
     try {
       const { workspaceId } = await rpc(openChats, {});
+      onOpened?.(workspaceId);
       if (navigation) navigation.openWorkspace({ workspaceId });
       else setError("This Paseo can't open it from here.");
     } catch (failure) {
       setError(describe(failure));
     }
-  }, [rpc, navigation]);
+  }, [rpc, navigation, onOpened]);
 
   useEffect(() => {
     void open();
