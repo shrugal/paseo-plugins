@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { focusedFile, outlineRows, rowOf, samePath, symbolAt, symbolKind } from '../client/outline.ts';
+import type { OutlineSymbol } from '../shared/contracts.ts';
+
+const range = (start: number, end: number) => ({ start: { line: start, character: 0 }, end: { line: end, character: 80 } });
+const symbol = (name: string, depth: number, start: number, end: number, kind = 12): OutlineSymbol => ({ name, kind, depth, range: range(start, end), selection: { start: { line: start, character: 4 }, end: { line: start, character: 4 + name.length } } });
+// class Greeter { greet() {} wave() { const hand } }  function greet() {}  class Other { greet() {} }
+const symbols = [symbol('Greeter', 0, 0, 9, 5), symbol('greet', 1, 1, 3, 6), symbol('wave', 1, 4, 8, 6), symbol('hand', 2, 5, 5, 13), symbol('greet', 0, 10, 12), symbol('Other', 0, 13, 16, 5), symbol('greet', 1, 14, 15, 6)];
+
+test('outline rows fold by a key that follows names, not positions', () => {
+  const open = outlineRows(symbols, new Set());
+  assert.deepEqual(open.map(row => [row.symbol.name, row.parent]), [['Greeter', true], ['greet', false], ['wave', true], ['hand', false], ['greet', false], ['Other', true], ['greet', false]]);
+  assert.equal(new Set(open.map(row => row.key)).size, symbols.length);
+  const greeter = open[0].key;
+  assert.deepEqual(outlineRows(symbols, new Set([greeter])).map(row => row.symbol.name), ['Greeter', 'greet', 'Other', 'greet']);
+  // The same symbols ten lines further down keep their keys, so the fold survives an edit above them.
+  const moved = symbols.map(item => ({ ...item, range: range(item.range.start.line + 10, item.range.end.line + 10) }));
+  assert.deepEqual(outlineRows(moved, new Set([greeter])).map(row => row.symbol.name), ['Greeter', 'greet', 'Other', 'greet']);
+  assert.deepEqual(outlineRows(symbols, new Set([open[2].key])).map(row => row.symbol.name), ['Greeter', 'greet', 'wave', 'greet', 'Other', 'greet']);
+});
+
+test('the cursor marks its innermost symbol, or the folded parent that hides it', () => {
+  assert.equal(symbolAt(symbols, { line: 5, character: 3 }), 3);
+  assert.equal(symbolAt(symbols, { line: 9, character: 0 }), 0);
+  assert.equal(symbolAt(symbols, { line: 17, character: 0 }), -1);
+  const open = outlineRows(symbols, new Set());
+  assert.equal(rowOf(open, symbols, 3), 3);
+  const folded = outlineRows(symbols, new Set([open[0].key]));
+  assert.equal(folded[rowOf(folded, symbols, 3)].symbol.name, 'Greeter');
+  assert.equal(folded[rowOf(folded, symbols, 6)].symbol.name, 'greet');
+  assert.equal(rowOf(folded, symbols, -1), -1);
+});
+
+test('layout tabs and editors name the same file', () => {
+  assert.ok(samePath('plugins/lsp/client/outline.ts', './plugins/lsp/client/outline.ts'));
+  assert.ok(samePath('/home/user/project/src/a.ts', 'src/a.ts'));
+  assert.ok(!samePath('src/a.ts', 'src/b.ts'));
+  assert.ok(!samePath('xsrc/a.ts', 'src/a.ts'));
+  const tab = (id: string, panelId: string, path?: string) => ({ id, paneId: 'main', panelId, params: path ? { path } : {}, locations: ['workspace' as const], title: id, modified: false });
+  const state = { panes: [], tabs: [tab('a', 'paseo/agent'), tab('f', 'paseo/file', 'src/a.ts')], focusedPaneId: 'main', focusedTabId: 'f', explorer: { visible: true } };
+  assert.equal(focusedFile(state), 'src/a.ts');
+  assert.equal(focusedFile({ ...state, focusedTabId: 'a' }), null);
+  assert.deepEqual([symbolKind(5).label, symbolKind(12).callable, symbolKind(99).label], ['class', true, 'symbol']);
+});

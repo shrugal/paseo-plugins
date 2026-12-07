@@ -133,6 +133,14 @@ export class NativeNavigation {
       await this.jump(current, target);
     } finally { this.busy = false; }
   }
+  // A symbol picked in the outline or the symbol dialog opens like a definition and joins the jump history.
+  async reveal(source: Binding, target: Target) {
+    if (this.stopped || this.busy) return;
+    this.busy = true;
+    try { await this.jump(source, target); }
+    catch (error) { if (!this.stopped) this.notify(error instanceof Error ? error.message : String(error), true); }
+    finally { this.busy = false; }
+  }
   private location(binding: Binding): Target {
     const point = (offset: number) => { const line = binding.view.state.doc.lineAt(offset); return { line: line.number - 1, character: offset - line.from }; };
     const selection = binding.view.state.selection.main;

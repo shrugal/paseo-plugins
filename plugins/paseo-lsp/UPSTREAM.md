@@ -27,6 +27,7 @@ These stay in this copy:
 
 - The plugin is built against the Paseo 0.20 SDK and requires Paseo 0.20.0 or later, for APIs such as `copyText`,
   the workspace layout and keyboard shortcuts. `package.json` pins `@getpaseo/plugin` and `@getpaseo/client` at 0.20.1.
+- An Outline tab in the Explorer that follows the focused file through Paseo's workspace layout API.
 - Default servers in the plugin settings, combined with each workspace's `.paseo/lsp.json`, and a settings screen
   that edits them, copies them as JSON and imports JSON. Upstream removed its settings screen on purpose, so these
   are not meant to go back.

@@ -71,6 +71,17 @@ export class Intelligence {
 `;
     this.tooltip.style.cssText = `display:none;position:fixed;z-index:100000;max-width:min(600px,calc(100vw - 16px));max-height:40vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;border:1px solid ${colors.border};border-radius:4px;background:${colors.surface0};color:${colors.foreground};font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;box-shadow:0 2px 10px #0004`;
   }
+  // The outline and symbol search share this editor's sessions, so they start no servers of their own. A search
+  // without an open editor is not tracked here, since the next tick would release the servers it just started.
+  symbols(binding: Binding) {
+    this.workspaces.add(binding.pane.workspaceId);
+    return this.api.symbols({ workspaceId: binding.pane.workspaceId, editorId: this.editorId, path: binding.path, buffers: editorBuffers(binding) });
+  }
+  workspaceSymbols(workspaceId: string, query: string) {
+    const bindings = nativeEditors(this.hostId, workspaceId);
+    if (bindings.length) this.workspaces.add(workspaceId);
+    return this.api.workspaceSymbols({ workspaceId, editorId: this.editorId, query, buffers: bindings.length ? editorBuffers(bindings[0], bindings) : [] });
+  }
   private hide() { this.hoverRequest++; clearTimeout(this.hoverTimer); this.tooltip.style.display = 'none'; }
   private key = (event: KeyboardEvent) => {
     this.hide();
