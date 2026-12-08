@@ -215,9 +215,13 @@ function GitLabPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
 
   return (
     <HostContext.Provider value={status.data?.connected ? status.data.host : ""}>
-      <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
-        {body}
-      </ScrollView>
+      {top?.kind === "job" && connected ? (
+        <View style={[styles.screen, styles.scroll]}>{body}</View>
+      ) : (
+        <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
+          {body}
+        </ScrollView>
+      )}
     </HostContext.Provider>
   );
 }

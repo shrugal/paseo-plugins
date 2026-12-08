@@ -1,4 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import type { LogLine } from "../../shared/contract";
 
 export function timeAgo(iso: string, nowMs: number = Date.now()): string {
   const minutes = Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 60_000));
@@ -109,6 +110,10 @@ export function formatSize(bytes: number): string {
   }
   const kilobytes = bytes / 1024;
   return kilobytes < 1024 ? `${Math.round(kilobytes)} KB` : `${(kilobytes / 1024).toFixed(1)} MB`;
+}
+
+export function logText(lines: LogLine[]): string {
+  return lines.map((line) => line.segments.map((segment) => segment.text).join("")).join("\n");
 }
 
 export function fittingCount(widths: (number | undefined)[], available: number, gap: number): number {

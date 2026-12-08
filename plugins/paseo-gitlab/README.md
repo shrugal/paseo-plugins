@@ -231,7 +231,7 @@ reloads; pipelines and job logs open inside the tab, and an MR's changes open in
 
 From an MR or its pipeline status, open the pipeline: its stages and jobs, each
 job's live status and log. Retry, play a manual job, cancel, or run a new pipeline;
-download artifacts or open the full log. A failed job can be sent to an agent with
+download artifacts, copy the log or open the full log. A failed job can be sent to an agent with
 its log attached.
 
 ## Repository browser

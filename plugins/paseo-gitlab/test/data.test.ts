@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { htmlToText, safeUrl } from "../client/html/sanitize";
-import { fittingCount, mergeStatusLabel, shortReference, timeAgo } from "../client/ui/format";
+import { fittingCount, logText, mergeStatusLabel, shortReference, timeAgo } from "../client/ui/format";
 import { createHandlers } from "../server/handlers";
 import { fetchImage, uploadApiPath } from "../server/images";
 import { parseJobLog } from "../server/log";
@@ -356,6 +356,10 @@ describe("client helpers", () => {
     assert.equal(timeAgo("2026-09-23T10:00:00Z", Date.parse("2026-09-23T13:30:00Z")), "3h");
     assert.equal(mergeStatusLabel("DISCUSSIONS_NOT_RESOLVED"), "Unresolved threads");
     assert.equal(mergeStatusLabel("SOMETHING_NEW"), "Something new");
+  });
+
+  it("turns a job log back into plain text without colors", () => {
+    assert.equal(logText(parseJobLog("a\n\x1b[31mb\x1b[0m c\n\nd").lines), "a\nb c\n\nd");
   });
 });
 

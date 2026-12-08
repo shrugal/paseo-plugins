@@ -18,6 +18,8 @@ type Screen =
   | { kind: "pipeline"; ref: PipelineRef }
   | { kind: "job"; projectPath: string; job: Job; pipelineIid: string | null };
 
+const TAB_WIDTH = { maxWidth: 1100, width: "100%", alignSelf: "center" } as const;
+
 function TabTitle({
   tab,
   active,
@@ -91,38 +93,42 @@ function TabBody({ itemRef, onClose, ui }: { itemRef: ItemRef; onClose: () => vo
   const top = stack[stack.length - 1];
   const push = (screen: Screen) => setStack((current) => [...current, screen]);
   const back = () => setStack((current) => current.slice(0, -1));
-  if (top?.kind === "pipeline") {
-    return (
-      <PipelineView
-        key={`${top.ref.projectPath}:${top.ref.iid}`}
-        pipelineRef={top.ref}
-        onBack={back}
-        onOpenLog={(projectPath, job, pipelineIid) => push({ kind: "job", projectPath, job, pipelineIid })}
-        onOpenPipeline={(ref) => push({ kind: "pipeline", ref })}
-        ui={ui}
-      />
-    );
-  }
+  const { styles } = ui;
   if (top?.kind === "job") {
     return (
-      <JobLogView
-        key={top.job.id}
-        projectPath={top.projectPath}
-        job={top.job}
-        pipelineIid={top.pipelineIid}
-        onBack={back}
-        ui={ui}
-      />
+      <View style={[styles.screen, styles.scroll, TAB_WIDTH]}>
+        <JobLogView
+          key={top.job.id}
+          projectPath={top.projectPath}
+          job={top.job}
+          pipelineIid={top.pipelineIid}
+          onBack={back}
+          ui={ui}
+        />
+      </View>
     );
   }
   return (
-    <ItemDetail
-      itemRef={itemRef}
-      onBack={onClose}
-      onOpenPipeline={(ref) => push({ kind: "pipeline", ref })}
-      onOpenChanges={() => openDiff(ui.workspaceId, itemRef)}
-      ui={ui}
-    />
+    <ScrollView style={styles.screen} contentContainerStyle={[styles.scroll, TAB_WIDTH]}>
+      {top?.kind === "pipeline" ? (
+        <PipelineView
+          key={`${top.ref.projectPath}:${top.ref.iid}`}
+          pipelineRef={top.ref}
+          onBack={back}
+          onOpenLog={(projectPath, job, pipelineIid) => push({ kind: "job", projectPath, job, pipelineIid })}
+          onOpenPipeline={(ref) => push({ kind: "pipeline", ref })}
+          ui={ui}
+        />
+      ) : (
+        <ItemDetail
+          itemRef={itemRef}
+          onBack={onClose}
+          onOpenPipeline={(ref) => push({ kind: "pipeline", ref })}
+          onOpenChanges={() => openDiff(ui.workspaceId, itemRef)}
+          ui={ui}
+        />
+      )}
+    </ScrollView>
   );
 }
 
@@ -159,17 +165,12 @@ function ItemPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
     );
   } else {
     body = (
-      <ScrollView
-        style={styles.screen}
-        contentContainerStyle={[styles.scroll, { maxWidth: 1100, width: "100%", alignSelf: "center" }]}
-      >
-        <TabBody
-          key={tabKey(current.ref)}
-          itemRef={current.ref}
-          onClose={() => closeItemTab(workspaceId, tabKey(current.ref))}
-          ui={ui}
-        />
-      </ScrollView>
+      <TabBody
+        key={tabKey(current.ref)}
+        itemRef={current.ref}
+        onClose={() => closeItemTab(workspaceId, tabKey(current.ref))}
+        ui={ui}
+      />
     );
   }
   return (

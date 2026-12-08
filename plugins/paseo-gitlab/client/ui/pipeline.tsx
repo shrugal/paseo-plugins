@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { useRpc } from "../account";
-import { ScrollView, useToast } from "@getpaseo/plugin/client/react-native";
+import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { Fragment, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView as NativeScrollView, Text, View } from "react-native";
@@ -18,7 +18,7 @@ import {
 } from "../../shared/contract";
 import { SendToAgentButton } from "./agent";
 import { Badge, Button, Centered, ConfirmButton, errorText, IconButton, PipelineDot } from "./common";
-import { formatDuration, formatSize, humanize, isActive, shortSha, timeAgo } from "./format";
+import { formatDuration, formatSize, humanize, isActive, logText, shortSha, timeAgo } from "./format";
 import { jobLogKey, pipelineKey } from "./queries";
 import type { Styles } from "./styles";
 
@@ -302,6 +302,7 @@ export function JobLogView({
 }) {
   const { styles, theme } = ui;
   const readLog = useRpc(jobLogRpc);
+  const toast = useToast();
   const scroll = useRef<NativeScrollView | null>(null);
   const following = useRef(true);
   const [full, setFull] = useState(false);
@@ -310,9 +311,22 @@ export function JobLogView({
     queryFn: () => readLog({ projectPath, jobId: job.id, full }),
     refetchInterval: isActive(job.status) ? ACTIVE_REFRESH_MS : false,
   });
+  const copyLog = () => {
+    if (!query.data) {
+      return;
+    }
+    const { lines, totalLines } = query.data;
+    copyText(logText(lines)).then(
+      () =>
+        toast.show(totalLines > lines.length ? `Copied the last ${lines.length} lines` : "Copied the log", {
+          variant: "success",
+        }),
+      (error) => toast.error(errorText(error)),
+    );
+  };
 
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: 12, flex: 1 }}>
       <View style={styles.row}>
         <IconButton
           icon="ChevronLeft"
@@ -332,6 +346,14 @@ export function JobLogView({
             ui={ui}
           />
         ) : null}
+        <IconButton
+          icon="Copy"
+          label="Copy the log"
+          onPress={copyLog}
+          disabled={!query.data?.lines.length}
+          theme={theme}
+          styles={styles}
+        />
         <IconButton
           icon="RefreshCw"
           label="Refresh"
@@ -371,7 +393,7 @@ export function JobLogView({
           {job.manual ? "This manual job has not run yet." : "The log is empty."}
         </Text>
       ) : (
-        <View style={styles.card}>
+        <View style={[styles.card, { flex: 1 }]}>
           {query.data.totalLines > query.data.lines.length ? (
             <View style={[styles.row, { padding: 8 }]}>
               <Text style={[styles.small, { flex: 1 }]}>
@@ -389,7 +411,7 @@ export function JobLogView({
           ) : null}
           <ScrollView
             ref={scroll}
-            style={{ maxHeight: 640 }}
+            style={{ flex: 1 }}
             contentContainerStyle={{ padding: 8 }}
             onScroll={(event) => {
               const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
