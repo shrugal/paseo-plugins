@@ -7,6 +7,7 @@ import type {
   DiffRefs,
   IssueLink,
   ItemRef,
+  RelatedMergeRequest,
   JobLog,
   Lists,
   Person,
@@ -112,7 +113,9 @@ import {
   issueLinksVariables,
   issueReferences,
   toIssueLinks,
+  toRelatedMergeRequests,
   type RawIssueLinks,
+  type RawRestMergeRequest,
   type RawDetail,
   type RawMergePipeline,
   type RawPipeline,
@@ -1283,6 +1286,20 @@ export function createHandlers(deps: AuthDeps) {
     async issueLinks(input: { projectPath: string; text: string }): Promise<IssueLink[]> {
       const connection = await requireConnection(deps);
       return findIssueLinks(deps, connection, input.text, input.projectPath);
+    },
+
+    async issueMergeRequests(input: { projectPath: string; iid: string }): Promise<RelatedMergeRequest[]> {
+      const connection = await requireConnection(deps);
+      const issuePath = `/projects/${encodeURIComponent(input.projectPath)}/issues/${encodeURIComponent(input.iid)}`;
+      const [related, closing] = await Promise.all([
+        rest<RawRestMergeRequest[]>(
+          connection,
+          `${issuePath}/related_merge_requests?per_page=100`,
+          deps.fetch,
+        ),
+        rest<RawRestMergeRequest[]>(connection, `${issuePath}/closed_by?per_page=100`, deps.fetch),
+      ]);
+      return toRelatedMergeRequests(related, closing);
     },
 
     async failedJobLogs(detail: Detail): Promise<FailedJobLog[]> {

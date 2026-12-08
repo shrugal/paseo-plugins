@@ -15,6 +15,7 @@ import type {
   Pipeline,
   PipelineSummary,
   Reaction,
+  RelatedMergeRequest,
   Todo,
 } from "../shared/contract";
 
@@ -986,6 +987,47 @@ export function toIssueLinks(references: IssueCandidate[][], raw: RawIssueLinks)
         ]
       : [];
   });
+}
+
+export interface RawRestMergeRequest {
+  iid: number;
+  title: string;
+  state: string;
+  draft?: boolean | null;
+  references: { full: string };
+  head_pipeline?: { status: string } | null;
+  assignees?: { username: string; name: string; avatar_url?: string | null }[] | null;
+}
+
+export function toRelatedMergeRequests(
+  related: RawRestMergeRequest[],
+  closing: RawRestMergeRequest[],
+): RelatedMergeRequest[] {
+  const closes = new Set(closing.map((mergeRequest) => mergeRequest.references.full));
+  const byReference = new Map<string, RelatedMergeRequest>();
+  for (const mergeRequest of [...closing, ...related]) {
+    const reference = mergeRequest.references.full;
+    if (byReference.has(reference)) {
+      continue;
+    }
+    byReference.set(reference, {
+      kind: "mr",
+      projectPath: projectPathOf(reference),
+      iid: String(mergeRequest.iid),
+      reference,
+      title: mergeRequest.title,
+      state: mergeRequest.state,
+      draft: mergeRequest.draft ?? false,
+      pipelineStatus: mergeRequest.head_pipeline?.status.toUpperCase() ?? null,
+      closesIssue: closes.has(reference),
+      assignees: (mergeRequest.assignees ?? []).map((person) => ({
+        username: person.username,
+        name: person.name,
+        avatarUrl: person.avatar_url ?? null,
+      })),
+    });
+  }
+  return [...byReference.values()];
 }
 
 const SEARCH_STATE = { opened: "opened", closed: "closed", merged: "merged", all: "all" } as const;

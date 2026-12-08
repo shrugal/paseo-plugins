@@ -32,6 +32,7 @@ import {
   updateNoteRpc,
   workspaceRpc,
   issueLinksRpc,
+  issueMergeRequestsRpc,
   authConnectRpc,
   authDisconnectRpc,
   authStatusRpc,
@@ -125,6 +126,7 @@ export default function contribute(server: PluginServerContext): PluginCleanup {
   handle(addDiffNoteRpc, (input) => handlers.addDiffNote(input));
   handle(workspaceRpc, (input) => handlers.workspace(input));
   handle(issueLinksRpc, (input) => handlers.issueLinks(input));
+  handle(issueMergeRequestsRpc, (input) => handlers.issueMergeRequests(input));
   handle(versionsRpc, (input) => handlers.versions(input));
   handle(commitsRpc, (input) => handlers.commits(input));
   handle(scopedDiffsRpc, (input) => handlers.scopedDiffs(input));

@@ -14,6 +14,7 @@ import {
   deleteNoteRpc,
   detailRpc,
   issueLinksRpc,
+  issueMergeRequestsRpc,
   markdownPreviewRpc,
   resolveRpc,
   runPipelineRpc,
@@ -48,7 +49,7 @@ import { fittingCount, humanize, mergeStatusLabel, shortReference, timeAgo } fro
 import { SendToAgentButton } from "./agent";
 import { LabelPicker, PeoplePicker } from "./picker";
 import { draftsKey, MergePanel, Reactions, ReviewBar } from "./review";
-import { DETAIL_REFRESH_MS, detailKey, issueLinksKey, LISTS_KEY } from "./queries";
+import { DETAIL_REFRESH_MS, detailKey, issueLinksKey, issueMergeRequestsKey, LISTS_KEY } from "./queries";
 import { FONT, type Styles } from "./styles";
 
 export type Ui = { theme: PluginTheme; styles: Styles; host: string; workspaceId: string };
@@ -612,6 +613,79 @@ function IssueLinksRow({ detail, onOpen, ui }: { detail: Detail; onOpen: (ref: I
   );
 }
 
+function RelatedMergeRequests({
+  detail,
+  onOpen,
+  ui,
+}: {
+  detail: Detail;
+  onOpen: (ref: ItemRef) => void;
+  ui: Ui;
+}) {
+  const { styles, theme } = ui;
+  const readMergeRequests = useRpc(issueMergeRequestsRpc);
+  const query = useQuery({
+    queryKey: issueMergeRequestsKey(detail.projectPath, detail.iid),
+    queryFn: () => readMergeRequests({ projectPath: detail.projectPath, iid: detail.iid }),
+    refetchInterval: DETAIL_REFRESH_MS,
+  });
+  if (query.isError) {
+    return <Text style={styles.error}>{errorText(query.error)}</Text>;
+  }
+  const mergeRequests = query.data ?? [];
+  if (mergeRequests.length === 0) {
+    return null;
+  }
+  return (
+    <View style={styles.card}>
+      <View style={styles.cardBody}>
+        <View style={styles.row}>
+          <Text style={styles.sectionTitle}>Related merge requests</Text>
+          <Text style={styles.small}>{mergeRequests.length}</Text>
+        </View>
+        {mergeRequests.map((mergeRequest) => (
+          <Pressable
+            key={mergeRequest.reference}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${mergeRequest.reference}`}
+            onPress={() =>
+              onOpen({ kind: "mr", projectPath: mergeRequest.projectPath, iid: mergeRequest.iid })
+            }
+            style={({ pressed }) => [{ gap: 4 }, pressed ? styles.listRowPressed : null]}
+          >
+            <View style={[styles.row, { flexWrap: "wrap" }]}>
+              {mergeRequest.state === "merged" ? (
+                <Badge label="merged" styles={styles} color={theme.colors.statusSuccess} />
+              ) : mergeRequest.state === "closed" ? (
+                <Badge label="closed" styles={styles} color={theme.colors.statusDanger} />
+              ) : (
+                <PipelineDot status={mergeRequest.pipelineStatus} theme={theme} styles={styles} />
+              )}
+              {mergeRequest.draft && mergeRequest.state === "opened" ? (
+                <Badge label="draft" styles={styles} />
+              ) : null}
+              <Text style={styles.muted}>{shortReference(mergeRequest.reference)}</Text>
+              {mergeRequest.closesIssue ? (
+                <Badge
+                  label={mergeRequest.state === "merged" ? "closed this issue" : "closes this issue"}
+                  styles={styles}
+                />
+              ) : null}
+              <View style={styles.spacer} />
+              {mergeRequest.assignees.map((person) => (
+                <Avatar key={person.username} person={person} styles={styles} size={18} />
+              ))}
+            </View>
+            <Text style={styles.listTitle} numberOfLines={2}>
+              {mergeRequest.title}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function EditableRow({
   label,
   value,
@@ -1082,6 +1156,8 @@ export function ItemDetail({
             </View>
           </View>
         ) : null}
+
+        {isMr ? null : <RelatedMergeRequests detail={detail} onOpen={onOpenItem} ui={ui} />}
 
         <View style={ui.styles.row}>
           <Text style={ui.styles.sectionTitle}>Activity</Text>

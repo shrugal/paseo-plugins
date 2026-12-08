@@ -5,7 +5,14 @@ import { fittingCount, logText, mergeStatusLabel, shortReference, timeAgo } from
 import { createHandlers } from "../server/handlers";
 import { fetchImage, uploadApiPath } from "../server/images";
 import { parseJobLog } from "../server/log";
-import { numericId, projectPathOf, toDetail, toLists, toPipeline } from "../server/queries";
+import {
+  numericId,
+  projectPathOf,
+  toDetail,
+  toLists,
+  toPipeline,
+  toRelatedMergeRequests,
+} from "../server/queries";
 
 const HOST = "https://gitlab.example.com";
 
@@ -524,5 +531,76 @@ describe("label filters", () => {
       ["a"],
     );
     assert.equal(byLabels(items, []).length, 3);
+  });
+});
+
+describe("an issue's related merge requests", () => {
+  const mergeRequest = (iid: number, extra: Record<string, unknown> = {}) => ({
+    iid,
+    title: `MR ${iid}`,
+    state: "opened",
+    references: { full: `g/p!${iid}` },
+    ...extra,
+  });
+
+  it("lists the closing ones first and each one once, with GitLab's pipeline status", () => {
+    const closing = mergeRequest(5, {
+      draft: true,
+      head_pipeline: { status: "running" },
+      assignees: [{ username: "ana", name: "Ana", avatar_url: `${HOST}/ana.png` }],
+    });
+    const related = toRelatedMergeRequests(
+      [mergeRequest(3, { state: "merged" }), closing, mergeRequest(7, { references: { full: "o/q!7" } })],
+      [closing],
+    );
+    assert.deepEqual(related[0], {
+      kind: "mr",
+      projectPath: "g/p",
+      iid: "5",
+      reference: "g/p!5",
+      title: "MR 5",
+      state: "opened",
+      draft: true,
+      pipelineStatus: "RUNNING",
+      closesIssue: true,
+      assignees: [{ username: "ana", name: "Ana", avatarUrl: `${HOST}/ana.png` }],
+    });
+    assert.deepEqual(
+      related.map((item) => [
+        item.reference,
+        item.projectPath,
+        item.state,
+        item.closesIssue,
+        item.pipelineStatus,
+      ]),
+      [
+        ["g/p!5", "g/p", "opened", true, "RUNNING"],
+        ["g/p!3", "g/p", "merged", false, null],
+        ["o/q!7", "o/q", "opened", false, null],
+      ],
+    );
+  });
+
+  it("asks GitLab for the related and the closing merge requests of the issue", async () => {
+    const urls: string[] = [];
+    const handlers = createHandlers({
+      secrets: { read: async () => "token", write: async () => {}, remove: async () => {} },
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json(url.includes("/closed_by") ? [] : [mergeRequest(9)]);
+      }) as unknown as typeof fetch,
+      readHost: () => HOST,
+      writeHost() {},
+      clearHost() {},
+    });
+    const related = await handlers.issueMergeRequests({ projectPath: "g/sub/p", iid: "12" });
+    assert.deepEqual(
+      related.map((item) => [item.reference, item.closesIssue]),
+      [["g/p!9", false]],
+    );
+    assert.deepEqual(urls.sort(), [
+      `${HOST}/api/v4/projects/g%2Fsub%2Fp/issues/12/closed_by?per_page=100`,
+      `${HOST}/api/v4/projects/g%2Fsub%2Fp/issues/12/related_merge_requests?per_page=100`,
+    ]);
   });
 });

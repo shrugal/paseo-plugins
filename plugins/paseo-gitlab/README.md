@@ -140,6 +140,8 @@ From the detail view you can:
 
 - **Edit** the title, description, assignees, reviewers and labels in place.
 - **Close / reopen**, or toggle **draft** on an MR.
+- See an issue's **related merge requests**, as on GitLab: each with its state, pipeline and
+  assignees, and whether merging it closes the issue.
 - Open the **issue an MR's title refers to** (`#12`, `project#12` or `group/project#12`), shown under its branches.
 - **Read and reply** to every thread, **resolve** and unresolve, **edit or delete**
   your own notes, and **react** with emoji.

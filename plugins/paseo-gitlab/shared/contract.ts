@@ -57,6 +57,17 @@ export const IssueLinkSchema = ItemRefSchema.extend({
   webUrl: z.string(),
 });
 
+export const RelatedMergeRequestSchema = ItemRefSchema.extend({
+  kind: z.literal("mr"),
+  reference: z.string(),
+  title: z.string(),
+  state: z.string(),
+  draft: z.boolean(),
+  pipelineStatus: z.string().nullable(),
+  closesIssue: z.boolean(),
+  assignees: z.array(PersonSchema),
+});
+
 export const TodoSchema = z.object({
   id: z.string(),
   action: z.string(),
@@ -237,6 +248,7 @@ export type ItemKind = z.output<typeof ItemKindSchema>;
 export type ItemRef = z.output<typeof ItemRefSchema>;
 export type ListItem = z.output<typeof ListItemSchema>;
 export type IssueLink = z.output<typeof IssueLinkSchema>;
+export type RelatedMergeRequest = z.output<typeof RelatedMergeRequestSchema>;
 export type Lists = z.output<typeof ListsSchema>;
 export type Note = z.output<typeof NoteSchema>;
 export type NotePosition = z.output<typeof NotePositionSchema>;
@@ -460,6 +472,12 @@ export const issueLinksRpc = defineRpc({
   name: "gitlab.issue.links",
   input: z.object({ projectPath: z.string(), text: z.string() }),
   output: z.array(IssueLinkSchema),
+});
+
+export const issueMergeRequestsRpc = defineRpc({
+  name: "gitlab.issue.merge-requests",
+  input: z.object({ projectPath: z.string(), iid: z.string() }),
+  output: z.array(RelatedMergeRequestSchema),
 });
 
 export const agentPromptRpc = defineRpc({

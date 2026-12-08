@@ -1019,6 +1019,32 @@ function operationField(name: string): string {
 
 const okJson = (body: unknown) => Response.json(body);
 
+const ISSUE_MERGE_REQUESTS: Record<string, { related: string[]; closing: string[] }> = {
+  "88": { related: ["128"], closing: ["128"] },
+  "80": { related: ["126"], closing: [] },
+};
+
+function issueMergeRequests(iid: string, closing: boolean) {
+  const links = ISSUE_MERGE_REQUESTS[iid];
+  const iids = (closing ? links?.closing : links?.related) ?? [];
+  return [...MRS.authored, ...MRS.review]
+    .filter((row) => iids.includes(row.iid))
+    .map((row) => ({
+      iid: Number(row.iid),
+      title: row.title,
+      state: "opened",
+      draft: row.draft,
+      references: { full: row.reference },
+      web_url: row.webUrl,
+      head_pipeline: { status: row.headPipeline.status.toLowerCase() },
+      assignees: row.assignees.nodes.map((assignee) => ({
+        username: assignee.username,
+        name: assignee.name,
+        avatar_url: assignee.avatarUrl ?? null,
+      })),
+    }));
+}
+
 function restResponse(pathname: string, search: URLSearchParams): Response {
   const rest = pathname.replace(/^\/api\/v4/, "");
   if (rest === "/user") {
@@ -1026,6 +1052,10 @@ function restResponse(pathname: string, search: URLSearchParams): Response {
   }
   if (rest === "/personal_access_tokens/self") {
     return okJson({ name: "paseo-demo", scopes: ["api"], expires_at: null, active: true });
+  }
+  const issueLinks = rest.match(/\/issues\/(\d+)\/(related_merge_requests|closed_by)$/);
+  if (issueLinks) {
+    return okJson(issueMergeRequests(issueLinks[1]!, issueLinks[2] === "closed_by"));
   }
   const mrDiffs = rest.match(/\/merge_requests\/(\d+)\/diffs$/);
   if (mrDiffs) {
