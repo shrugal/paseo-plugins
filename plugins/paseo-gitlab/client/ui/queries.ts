@@ -14,6 +14,10 @@ export function pipelineKey(ref: PipelineRef) {
   return ["gitlab", "pipeline", ref.projectPath, ref.iid] as const;
 }
 
+export function issueLinksKey(projectPath: string, text: string) {
+  return ["gitlab", "issue-links", projectPath, text] as const;
+}
+
 export function jobLogKey(projectPath: string, jobId: string) {
   return ["gitlab", "job-log", projectPath, jobId] as const;
 }

@@ -89,6 +89,7 @@ function GitLabPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
         onOpenPipeline={(ref) => push({ kind: "pipeline", ref })}
         onOpenChanges={(focusPath) => push({ kind: "changes", ref: top.ref, focusPath })}
         onOpenInTab={() => openItem(workspaceId, top.ref)}
+        onOpenItem={(ref) => push({ kind: "item", ref })}
         ui={{ theme, styles, host: status.data.host, workspaceId }}
       />
     );

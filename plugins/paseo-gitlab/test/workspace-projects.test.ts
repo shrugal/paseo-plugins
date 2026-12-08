@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { createHandlers } from "../server/handlers";
-import { parentGroup, toGroupProjects, toWorkspaceMergeRequest, type RawWorkspace } from "../server/queries";
+import {
+  issueReferences,
+  parentGroup,
+  toGroupProjects,
+  toWorkspaceMergeRequest,
+  type RawWorkspace,
+} from "../server/queries";
 
 const HOST = "https://gitlab.example.com";
 
@@ -114,5 +124,138 @@ describe("projects in the same group", () => {
     assert.deepEqual(calls, [{ group: "acme", search: "ap" }]);
     assert.deepEqual(await handlers.groupProjects({ projectPath: "solo" }), { group: "", projects: [] });
     assert.equal(calls.length, 1);
+  });
+});
+
+describe("issue references", () => {
+  const ref = (projectPath: string, iid: string) => ({ projectPath, iid });
+
+  it("reads full references with a prefix or a suffix, longest project path first", () => {
+    assert.deepEqual(issueReferences("g/p#12", "x/y"), [[ref("g/p", "12")]]);
+    assert.deepEqual(issueReferences("g/p#12-hotfix", "x/y"), [[ref("g/p", "12")]]);
+    assert.deepEqual(issueReferences("feat/g/sub/p#12", "x/y"), [
+      [ref("feat/g/sub/p", "12"), ref("g/sub/p", "12"), ref("sub/p", "12")],
+    ]);
+  });
+
+  it("reads a bare reference against the project, once per issue", () => {
+    assert.deepEqual(issueReferences("feat/#7", "x/y"), [[ref("x/y", "7")]]);
+    assert.deepEqual(issueReferences("Fix the test (#80), see g/p#3, x/y#80 and #80", "x/y"), [
+      [ref("x/y", "80")],
+      [ref("g/p", "3")],
+    ]);
+  });
+
+  it("ignores what only looks like a reference", () => {
+    for (const text of ["Port the parser to C#12", "main", "release/1.2", "issue-#12", "a/b#x"]) {
+      assert.deepEqual(issueReferences(text, "x/y"), [], text);
+    }
+  });
+
+  const issue = (projectPath: string, iid: string) => ({
+    fullPath: projectPath,
+    issue: {
+      iid,
+      title: `Issue ${iid}`,
+      state: "opened",
+      webUrl: `${HOST}/${projectPath}/-/issues/${iid}`,
+      reference: `${projectPath}#${iid}`,
+    },
+  });
+  const link = (projectPath: string, iid: string) => ({
+    kind: "issue",
+    projectPath,
+    iid,
+    reference: `${projectPath}#${iid}`,
+    title: `Issue ${iid}`,
+    state: "opened",
+    webUrl: `${HOST}/${projectPath}/-/issues/${iid}`,
+  });
+
+  function fakeGitLab(answer: (name: string) => unknown) {
+    const calls: { name: string; variables: Record<string, unknown> }[] = [];
+    const handlers = createHandlers({
+      secrets: { read: async () => "token", write: async () => {}, remove: async () => {} },
+      fetch: (async (_url: string, init?: { body?: string }) => {
+        const body = JSON.parse(init?.body ?? "{}") as { query: string; variables: Record<string, unknown> };
+        const name = body.query.match(/query\s+(\w+)/)?.[1] ?? "?";
+        calls.push({ name, variables: body.variables });
+        return Response.json({ data: answer(name) });
+      }) as unknown as typeof fetch,
+      readHost: () => HOST,
+      writeHost() {},
+      clearHost() {},
+    });
+    return { handlers, calls };
+  }
+
+  it("looks every candidate up in one request and keeps the first that has the issue", async () => {
+    const { handlers, calls } = fakeGitLab(() => ({
+      issue0: null,
+      issue1: issue("g/p", "12"),
+      issue2: { fullPath: "x/y", issue: null },
+      issue3: issue("x/y", "4"),
+    }));
+    assert.deepEqual(await handlers.issueLinks({ projectPath: "x/y", text: "feat/g/p#12: #5 and #4" }), [
+      link("g/p", "12"),
+      link("x/y", "4"),
+    ]);
+    assert.deepEqual(calls, [
+      {
+        name: "PaseoGitLabIssueLinks",
+        variables: {
+          path0: "feat/g/p",
+          iid0: "12",
+          path1: "g/p",
+          iid1: "12",
+          path2: "x/y",
+          iid2: "5",
+          path3: "x/y",
+          iid3: "4",
+        },
+      },
+    ]);
+    assert.deepEqual(await handlers.issueLinks({ projectPath: "x/y", text: "Refactor the parser" }), []);
+    assert.equal(calls.length, 1);
+  });
+
+  it("shows the issue the workspace's branch refers to", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "paseo-gitlab-branch-"));
+    try {
+      const git = (...args: string[]) => execFileSync("git", ["-C", directory, ...args], { stdio: "ignore" });
+      git("init", "-q");
+      git("checkout", "-q", "-b", "feat/g/p#12-hotfix");
+      git("remote", "add", "origin", `${HOST}/g/p.git`);
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--no-verify",
+        "--allow-empty",
+        "-m",
+        "init",
+      );
+      const { handlers } = fakeGitLab((name) =>
+        name === "PaseoGitLabIssueLinks"
+          ? { issue0: null, issue1: issue("g/p", "12") }
+          : {
+              project: {
+                repository: { rootRef: "main" },
+                mergeRequests: { nodes: [] },
+                merged: { nodes: [] },
+              },
+            },
+      );
+      const state = await handlers.workspace({ directory });
+      assert.deepEqual(state.checkout, { branch: "feat/g/p#12-hotfix", projectPath: "g/p" });
+      assert.deepEqual(state.issue, link("g/p", "12"));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

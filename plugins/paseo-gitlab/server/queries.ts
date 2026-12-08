@@ -4,6 +4,7 @@ import type {
   BoardFilters,
   Detail,
   Discussion,
+  IssueLink,
   ItemKind,
   ItemRef,
   Job,
@@ -894,6 +895,91 @@ export function referenceVariables(projectPath: string, term: string): Record<st
   return /^\d+$/.test(trimmed)
     ? { path: projectPath, search: null, iids: [trimmed] }
     : { path: projectPath, search: trimmed || null, iids: null };
+}
+
+const ISSUE_REFERENCE = /(?<![\w./#-])((?:[\w.-]+\/)*[\w.-]*)#(\d+)(?!\d)/g;
+const MAX_ISSUE_REFERENCES = 5;
+const MAX_REFERENCE_SEGMENTS = 6;
+
+export interface IssueCandidate {
+  projectPath: string;
+  iid: string;
+}
+
+export function issueReferences(text: string, projectPath: string): IssueCandidate[][] {
+  const seen = new Set<string>();
+  const references: IssueCandidate[][] = [];
+  for (const [, path = "", iid = ""] of text.matchAll(ISSUE_REFERENCE)) {
+    const segments = path.split("/").slice(-MAX_REFERENCE_SEGMENTS);
+    const paths =
+      segments.at(-1) === ""
+        ? [projectPath]
+        : segments.slice(0, -1).map((_, start) => segments.slice(start).join("/"));
+    const key = `${paths.join(" ")}#${iid}`;
+    if (paths.length === 0 || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    references.push(paths.map((candidate) => ({ projectPath: candidate, iid })));
+    if (references.length === MAX_ISSUE_REFERENCES) {
+      break;
+    }
+  }
+  return references;
+}
+
+export function issueLinksQuery(count: number): string {
+  const indexes = Array.from({ length: count }, (_, index) => index);
+  return `
+query PaseoGitLabIssueLinks(${indexes.map((index) => `$path${index}: ID!, $iid${index}: String!`).join(", ")}) {
+  ${indexes
+    .map(
+      (index) =>
+        `issue${index}: project(fullPath: $path${index}) { fullPath issue(iid: $iid${index}) { iid title state webUrl reference(full: true) } }`,
+    )
+    .join("\n  ")}
+}`;
+}
+
+export function issueLinksVariables(candidates: IssueCandidate[]): Record<string, string> {
+  return Object.fromEntries(
+    candidates.flatMap((candidate, index) => [
+      [`path${index}`, candidate.projectPath],
+      [`iid${index}`, candidate.iid],
+    ]),
+  );
+}
+
+export type RawIssueLinks = Record<
+  string,
+  {
+    fullPath: string;
+    issue: { iid: string; title: string; state: string; webUrl: string; reference: string } | null;
+  } | null
+>;
+
+export function toIssueLinks(references: IssueCandidate[][], raw: RawIssueLinks): IssueLink[] {
+  let offset = 0;
+  return references.flatMap((candidates) => {
+    const start = offset;
+    offset += candidates.length;
+    const project = candidates
+      .map((_, index) => raw[`issue${start + index}`])
+      .find((candidate) => candidate?.issue);
+    return project?.issue
+      ? [
+          {
+            kind: "issue" as const,
+            projectPath: project.fullPath,
+            iid: project.issue.iid,
+            reference: project.issue.reference,
+            title: project.issue.title,
+            state: project.issue.state,
+            webUrl: project.issue.webUrl,
+          },
+        ]
+      : [];
+  });
 }
 
 const SEARCH_STATE = { opened: "opened", closed: "closed", merged: "merged", all: "all" } as const;

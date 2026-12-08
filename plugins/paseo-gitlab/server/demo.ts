@@ -114,7 +114,7 @@ const MRS = {
     }),
     mrRow({
       iid: "126",
-      title: "Fix flaky checkout test",
+      title: "Fix flaky checkout test (#80)",
       hours: 26,
       notes: 4,
       status: "FAILED",
@@ -342,7 +342,7 @@ function mrDetail(iid: string) {
   if (iid === "126") {
     return {
       ...base,
-      title: "Fix flaky checkout test",
+      title: "Fix flaky checkout test (#80)",
       state: "opened",
       description:
         "The checkout test races on the payment mock. This awaits the mock's readiness before asserting.",
@@ -806,6 +806,36 @@ const BOARD_CARDS: Record<string, ReturnType<typeof card>[]> = {
   "gid://gitlab/List/5": [card("80", "Fix flaky checkout test", [BUG], [you], { milestone: "Sprint 23" })],
 };
 
+function issueLinks(variables: Record<string, unknown>) {
+  const issues = [...ISSUES.assigned, ...ISSUES.authored, ...Object.values(BOARD_CARDS).flat()];
+  return Object.fromEntries(
+    Object.keys(variables)
+      .filter((key) => key.startsWith("path"))
+      .map((key) => {
+        const index = key.slice("path".length);
+        if (variables[key] !== PROJECT) {
+          return [`issue${index}`, null];
+        }
+        const issue = issues.find((candidate) => candidate.iid === String(variables[`iid${index}`]));
+        return [
+          `issue${index}`,
+          {
+            fullPath: PROJECT,
+            issue: issue
+              ? {
+                  iid: issue.iid,
+                  title: issue.title,
+                  state: "opened",
+                  webUrl: issue.webUrl,
+                  reference: issue.reference,
+                }
+              : null,
+          },
+        ];
+      }),
+  );
+}
+
 const JOB_TRACE =
   '\u001b[0KRunning with gitlab-runner 17.4.0\n\u001b[0K\u001b[32;1mPreparing the "docker" executor\u001b[0;m\n$ pnpm test\n\n  api/rateLimit\n    \u001b[32m✓\u001b[0m rejects over the limit (7 ms)\n    \u001b[32m✓\u001b[0m sets Retry-After (3 ms)\n  api/checkout\n    \u001b[31m✗\u001b[0m completes a paid order (1200 ms)\n\n  \u001b[31m● api/checkout › completes a paid order\u001b[0m\n\n    Timeout waiting for payment mock to be ready.\n\n      at Object.<anonymous> (test/checkout.test.ts:42:11)\n\n\u001b[31;1mTests: 1 failed, 2 passed, 3 total\u001b[0;m\n\u001b[0K\u001b[31;1mERROR: Job failed: exit code 1\u001b[0;m\n';
 
@@ -832,6 +862,8 @@ function graphqlData(query: string, variables: Record<string, unknown>): unknown
       return pipeline(String(variables.iid ?? "95128"));
     case "PaseoGitLabWorkspace":
       return { project: { repository: { rootRef: "main" }, mergeRequests: nodes([]), merged: nodes([]) } };
+    case "PaseoGitLabIssueLinks":
+      return issueLinks(variables);
     case "PaseoGitLabSearchUsers":
       return { project: { autocompleteUsers: [you, mira, sam, nadia] } };
     case "PaseoGitLabSearchLabels":

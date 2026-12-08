@@ -5,6 +5,7 @@ import type {
   DiffFile,
   DiffLine,
   DiffRefs,
+  IssueLink,
   ItemRef,
   JobLog,
   Lists,
@@ -107,6 +108,11 @@ import {
   toPipeline,
   toWorkspaceMergeRequest,
   WORKSPACE_QUERY,
+  issueLinksQuery,
+  issueLinksVariables,
+  issueReferences,
+  toIssueLinks,
+  type RawIssueLinks,
   type RawDetail,
   type RawMergePipeline,
   type RawPipeline,
@@ -244,6 +250,26 @@ async function findMergePipeline(
     deps.fetch,
   );
   return data.project?.pipelines?.nodes?.[0] ?? null;
+}
+
+async function findIssueLinks(
+  deps: AuthDeps,
+  connection: Connection,
+  text: string,
+  projectPath: string,
+): Promise<IssueLink[]> {
+  const references = issueReferences(text, projectPath);
+  const candidates = references.flat();
+  if (candidates.length === 0) {
+    return [];
+  }
+  const raw = await graphql<RawIssueLinks>(
+    connection,
+    issueLinksQuery(candidates.length),
+    issueLinksVariables(candidates),
+    deps.fetch,
+  );
+  return toIssueLinks(references, raw);
 }
 
 export function createHandlers(deps: AuthDeps) {
@@ -1234,19 +1260,29 @@ export function createHandlers(deps: AuthDeps) {
           mergeRequest: null,
           mergedAt: null,
           unresolvedThreads: 0,
+          issue: null,
         };
       }
-      const raw = await graphql<RawWorkspace>(
-        connection,
-        WORKSPACE_QUERY,
-        { path: checkout.projectPath, branch: checkout.branch },
-        deps.fetch,
-      );
+      const [raw, issues] = await Promise.all([
+        graphql<RawWorkspace>(
+          connection,
+          WORKSPACE_QUERY,
+          { path: checkout.projectPath, branch: checkout.branch },
+          deps.fetch,
+        ),
+        findIssueLinks(deps, connection, checkout.branch, checkout.projectPath),
+      ]);
       return {
         checkout,
         defaultBranch: raw.project?.repository?.rootRef ?? null,
         ...toWorkspaceMergeRequest(raw, checkout.branch),
+        issue: issues[0] ?? null,
       };
+    },
+
+    async issueLinks(input: { projectPath: string; text: string }): Promise<IssueLink[]> {
+      const connection = await requireConnection(deps);
+      return findIssueLinks(deps, connection, input.text, input.projectPath);
     },
 
     async failedJobLogs(detail: Detail): Promise<FailedJobLog[]> {

@@ -49,6 +49,14 @@ export const ListItemSchema = ItemRefSchema.extend({
   reviewers: z.array(PersonSchema),
 });
 
+export const IssueLinkSchema = ItemRefSchema.extend({
+  kind: z.literal("issue"),
+  reference: z.string(),
+  title: z.string(),
+  state: z.string(),
+  webUrl: z.string(),
+});
+
 export const TodoSchema = z.object({
   id: z.string(),
   action: z.string(),
@@ -228,6 +236,7 @@ export type Label = z.output<typeof LabelSchema>;
 export type ItemKind = z.output<typeof ItemKindSchema>;
 export type ItemRef = z.output<typeof ItemRefSchema>;
 export type ListItem = z.output<typeof ListItemSchema>;
+export type IssueLink = z.output<typeof IssueLinkSchema>;
 export type Lists = z.output<typeof ListsSchema>;
 export type Note = z.output<typeof NoteSchema>;
 export type NotePosition = z.output<typeof NotePositionSchema>;
@@ -436,6 +445,7 @@ export const WorkspaceStateSchema = z.object({
   mergeRequest: ListItemSchema.nullable(),
   mergedAt: z.string().nullable(),
   unresolvedThreads: z.number(),
+  issue: IssueLinkSchema.nullable(),
 });
 
 export type WorkspaceState = z.output<typeof WorkspaceStateSchema>;
@@ -444,6 +454,12 @@ export const workspaceRpc = defineRpc({
   name: "gitlab.workspace",
   input: z.object({ directory: z.string() }),
   output: WorkspaceStateSchema,
+});
+
+export const issueLinksRpc = defineRpc({
+  name: "gitlab.issue.links",
+  input: z.object({ projectPath: z.string(), text: z.string() }),
+  output: z.array(IssueLinkSchema),
 });
 
 export const agentPromptRpc = defineRpc({

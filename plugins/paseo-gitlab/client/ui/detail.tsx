@@ -4,7 +4,7 @@ import { useRpc } from "../account";
 import { TextInput, useToast } from "@getpaseo/plugin/client/react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
-import { openDiff } from "../plugin-client";
+import { openDiff, openItem } from "../plugin-client";
 import { ProjectContext, useProjectPath, usePasteUpload, useSuggestions } from "./composer-tools";
 import { Pressable, Text, View } from "react-native";
 import {
@@ -13,6 +13,7 @@ import {
   applySuggestionRpc,
   deleteNoteRpc,
   detailRpc,
+  issueLinksRpc,
   markdownPreviewRpc,
   resolveRpc,
   runPipelineRpc,
@@ -43,11 +44,11 @@ import {
   PersonChip,
   PipelineDot,
 } from "./common";
-import { fittingCount, humanize, mergeStatusLabel, timeAgo } from "./format";
+import { fittingCount, humanize, mergeStatusLabel, shortReference, timeAgo } from "./format";
 import { SendToAgentButton } from "./agent";
 import { LabelPicker, PeoplePicker } from "./picker";
 import { draftsKey, MergePanel, Reactions, ReviewBar } from "./review";
-import { DETAIL_REFRESH_MS, detailKey, LISTS_KEY } from "./queries";
+import { DETAIL_REFRESH_MS, detailKey, issueLinksKey, LISTS_KEY } from "./queries";
 import { FONT, type Styles } from "./styles";
 
 export type Ui = { theme: PluginTheme; styles: Styles; host: string; workspaceId: string };
@@ -570,6 +571,47 @@ function PipelinesRow({
   );
 }
 
+const ISSUE_REFERENCE_HINT = /#\d/;
+const ISSUE_LINKS_STALE_MS = 5 * 60_000;
+
+function IssueLinksRow({ detail, onOpen, ui }: { detail: Detail; onOpen: (ref: ItemRef) => void; ui: Ui }) {
+  const readIssueLinks = useRpc(issueLinksRpc);
+  const query = useQuery({
+    queryKey: issueLinksKey(detail.projectPath, detail.title),
+    queryFn: () => readIssueLinks({ projectPath: detail.projectPath, text: detail.title }),
+    enabled: ISSUE_REFERENCE_HINT.test(detail.title),
+    staleTime: ISSUE_LINKS_STALE_MS,
+  });
+  const links = query.data ?? [];
+  if (links.length === 0) {
+    return null;
+  }
+  return (
+    <View style={[ui.styles.metaRow, { alignItems: "center" }]}>
+      <Text style={ui.styles.metaLabel}>{links.length > 1 ? "Issues" : "Issue"}</Text>
+      <View style={{ flex: 1, gap: 4 }}>
+        {links.map((link) => (
+          <Pressable
+            key={link.reference}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${link.reference}`}
+            onPress={() => onOpen({ kind: "issue", projectPath: link.projectPath, iid: link.iid })}
+            style={({ pressed }) => [ui.styles.row, pressed ? ui.styles.listRowPressed : null]}
+          >
+            <Text
+              style={[ui.styles.metaValue, { color: ui.theme.colors.accent, flexShrink: 1 }]}
+              numberOfLines={1}
+            >
+              {`${shortReference(link.reference)} ${link.title}`}
+            </Text>
+            {link.state === "closed" ? <Badge label="closed" styles={ui.styles} /> : null}
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function EditableRow({
   label,
   value,
@@ -806,6 +848,7 @@ export function ItemDetail({
   onOpenPipeline,
   onOpenChanges,
   onOpenInTab,
+  onOpenItem = (ref) => openItem(ui.workspaceId, ref),
   ui,
 }: {
   itemRef: ItemRef;
@@ -813,6 +856,7 @@ export function ItemDetail({
   onOpenPipeline: (ref: PipelineRef) => void;
   onOpenChanges: (focusPath?: string) => void;
   onOpenInTab?: () => void;
+  onOpenItem?: (ref: ItemRef) => void;
   ui: Ui;
 }) {
   const readDetail = useRpc(detailRpc);
@@ -932,6 +976,7 @@ export function ItemDetail({
             </EditableRow>
             <EditableRow label="Milestone" value={detail.milestone} ui={ui} />
             <EditableRow label="Branches" value={branches} ui={ui} />
+            {isMr ? <IssueLinksRow detail={detail} onOpen={onOpenItem} ui={ui} /> : null}
             {isMr ? (
               <EditableRow label="Status" value={mergeStatusLabel(detail.mergeStatus) ?? "—"} ui={ui} />
             ) : null}

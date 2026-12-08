@@ -36,7 +36,7 @@ export function WorkspaceCard({
   if (!state?.checkout) {
     return null;
   }
-  const { checkout, mergeRequest } = state;
+  const { checkout, mergeRequest, issue } = state;
   const merged = state.mergedAt !== null;
   const onDefaultBranch = checkout.branch === state.defaultBranch;
   return (
@@ -70,6 +70,22 @@ export function WorkspaceCard({
             />
           ) : null}
         </View>
+        {issue ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${issue.reference}`}
+            onPress={() => onOpen({ kind: "issue", projectPath: issue.projectPath, iid: issue.iid })}
+            style={({ pressed }) => [{ gap: 4 }, pressed ? styles.listRowPressed : null]}
+          >
+            <View style={[styles.row, { flexWrap: "wrap" }]}>
+              <Text style={styles.muted}>{shortReference(issue.reference)}</Text>
+              {issue.state === "closed" ? <Badge label="closed" styles={styles} /> : null}
+            </View>
+            <Text style={styles.listTitle} numberOfLines={2}>
+              {issue.title}
+            </Text>
+          </Pressable>
+        ) : null}
         {mergeRequest ? (
           <Pressable
             accessibilityRole="button"
