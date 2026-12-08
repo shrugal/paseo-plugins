@@ -140,7 +140,8 @@ From the detail view you can:
 
 - **Edit** the title, description, assignees, reviewers and labels in place.
 - **Close / reopen**, or toggle **draft** on an MR.
-- See the **branch an issue's reference names** (`#12-login`, `feat/project#12`), or **create one**: pick the
+- See the **branch an issue's reference names** (`#12-login`, `feat/project#12`) and **check it out** in the
+  workspace (fetched from `origin`, tracking it the first time), or **create one**: pick the
   parent from a searchable list with the current and default branches at hand, under a name prefilled with
   the issue's reference relative to the workspace's repository (`#12`, `project#12` or `group/project#12`).
 - See an issue's **related merge requests**, as on GitLab: each with its state, pipeline and

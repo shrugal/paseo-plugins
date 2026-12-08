@@ -45,7 +45,7 @@ import {
   logTail,
   type FailedJobLog,
 } from "./agent-context";
-import { readCheckout } from "./workspace";
+import { readCheckout, switchBranch } from "./workspace";
 import {
   BOARD_CARDS_QUERY,
   CREATE_BOARD_ISSUE_MUTATION,
@@ -1301,6 +1301,15 @@ export function createHandlers(deps: AuthDeps) {
         rest<RawRestMergeRequest[]>(connection, `${issuePath}/closed_by?per_page=100`, deps.fetch),
       ]);
       return toRelatedMergeRequests(related, closing);
+    },
+
+    async checkoutBranch(input: { directory: string; branch: string }): Promise<{ branch: string }> {
+      const connection = await requireConnection(deps);
+      if (!(await readCheckout(input.directory, connection.host))) {
+        throw new Error(`This workspace is not a checkout of a project on ${connection.host}.`);
+      }
+      await switchBranch(input.directory, input.branch);
+      return { branch: input.branch };
     },
 
     async issueBranches(input: {

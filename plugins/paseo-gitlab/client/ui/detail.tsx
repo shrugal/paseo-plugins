@@ -11,6 +11,7 @@ import {
   addDraftRpc,
   addNoteRpc,
   applySuggestionRpc,
+  checkoutBranchRpc,
   deleteNoteRpc,
   detailRpc,
   issueBranchesRpc,
@@ -637,8 +638,10 @@ function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
   const queryClient = useQueryClient();
   const readWorkspace = useRpc(workspaceRpc);
   const readIssueBranches = useRpc(issueBranchesRpc);
+  const checkoutBranch = useRpc(checkoutBranchRpc);
   const directory = useWorkspace(ui.workspaceId, (workspace) => workspace.directory);
   const [creating, setCreating] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
   const workspace = useQuery({
     queryKey: workspaceKey(directory ?? ""),
     queryFn: () => readWorkspace({ directory: directory ?? "" }),
@@ -656,17 +659,44 @@ function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
   if (branches.isPending) {
     return null;
   }
+  const checkOut = (name: string) => {
+    if (!directory) {
+      return;
+    }
+    setSwitching(name);
+    checkoutBranch({ directory, branch: name })
+      .then(async () => {
+        toast.show(`Checked out ${name}`, { variant: "success" });
+        await queryClient.invalidateQueries({ queryKey: workspaceKey(directory) });
+      })
+      .catch((error: unknown) => toast.error(errorText(error)))
+      .finally(() => setSwitching(null));
+  };
   return (
     <EditableRow label={branches.data && branches.data.length > 1 ? "Branches" : "Branch"} ui={ui}>
       {branches.isError ? (
         <Text style={styles.error}>{errorText(branches.error)}</Text>
       ) : branches.data.length > 0 ? (
-        <View style={styles.chips}>
+        <View style={{ gap: 6 }}>
           {branches.data.map((name) => (
-            <View key={name} style={styles.badge}>
-              <Text style={styles.badgeLabel} selectable numberOfLines={1}>
-                {name}
-              </Text>
+            <View key={name} style={styles.row}>
+              <View style={[styles.badge, { flexShrink: 1 }]}>
+                <Text style={styles.badgeLabel} selectable numberOfLines={1}>
+                  {name}
+                </Text>
+              </View>
+              <View style={styles.spacer} />
+              {checkout ? (
+                <IconButton
+                  icon="ArrowRightLeft"
+                  label={checkout.branch === name ? `${name} is checked out` : `Check out ${name}`}
+                  onPress={() => checkOut(name)}
+                  disabled={switching !== null || checkout.branch === name}
+                  active={checkout.branch === name}
+                  theme={theme}
+                  styles={styles}
+                />
+              ) : null}
             </View>
           ))}
         </View>

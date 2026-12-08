@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 
 const GIT_TIMEOUT_MS = 5000;
+const FETCH_TIMEOUT_MS = 60_000;
+const SWITCH_TIMEOUT_MS = 30_000;
 
 export type GitRunner = (directory: string, args: string[]) => Promise<string | null>;
 
@@ -10,6 +12,44 @@ export const runGit: GitRunner = (directory, args) =>
       done(error ? null : stdout.trim() || null);
     });
   });
+
+function gitCommand(directory: string, args: string[], timeout: number): Promise<void> {
+  return new Promise((done, fail) => {
+    execFile(
+      "git",
+      ["-C", directory, ...args],
+      { timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      (error, _stdout, stderr) => {
+        if (error) {
+          fail(new Error(stderr.trim().replace(/^(?:fatal|error): /gm, "") || error.message));
+        } else {
+          done();
+        }
+      },
+    );
+  });
+}
+
+export async function switchBranch(
+  directory: string,
+  branch: string,
+  git: GitRunner = runGit,
+): Promise<void> {
+  if (!branch || branch.startsWith("-")) {
+    throw new Error(`"${branch}" is not a branch name.`);
+  }
+  await gitCommand(
+    directory,
+    ["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+    FETCH_TIMEOUT_MS,
+  );
+  const local = await git(directory, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  await gitCommand(
+    directory,
+    local ? ["switch", "--quiet", branch] : ["switch", "--quiet", "--track", `origin/${branch}`],
+    SWITCH_TIMEOUT_MS,
+  );
+}
 
 export function parseRemote(remote: string): { hostname: string; path: string } | null {
   const scp = remote.match(/^[\w.-]+@([^:/]+):(.+?)(?:\.git)?\/?$/);

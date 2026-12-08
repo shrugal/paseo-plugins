@@ -486,6 +486,12 @@ export const issueBranchesRpc = defineRpc({
   output: z.array(z.string()),
 });
 
+export const checkoutBranchRpc = defineRpc({
+  name: "gitlab.workspace.checkout",
+  input: z.object({ directory: z.string(), branch: z.string().min(1) }),
+  output: z.object({ branch: z.string() }),
+});
+
 export const agentPromptRpc = defineRpc({
   name: "gitlab.agent.prompt",
   input: z.union([

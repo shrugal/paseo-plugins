@@ -34,6 +34,7 @@ import {
   issueLinksRpc,
   issueMergeRequestsRpc,
   issueBranchesRpc,
+  checkoutBranchRpc,
   authConnectRpc,
   authDisconnectRpc,
   authStatusRpc,
@@ -129,6 +130,7 @@ export default function contribute(server: PluginServerContext): PluginCleanup {
   handle(issueLinksRpc, (input) => handlers.issueLinks(input));
   handle(issueMergeRequestsRpc, (input) => handlers.issueMergeRequests(input));
   handle(issueBranchesRpc, (input) => handlers.issueBranches(input));
+  handle(checkoutBranchRpc, (input) => handlers.checkoutBranch(input));
   handle(versionsRpc, (input) => handlers.versions(input));
   handle(commitsRpc, (input) => handlers.commits(input));
   handle(scopedDiffsRpc, (input) => handlers.scopedDiffs(input));

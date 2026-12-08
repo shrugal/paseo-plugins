@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { relativeReference } from "../client/ui/format";
 import { createHandlers } from "../server/handlers";
+import { switchBranch } from "../server/workspace";
 import {
   issueReferences,
   refersToIssue,
@@ -326,5 +327,56 @@ describe("an issue's branches", () => {
       urls[0],
       `${HOST}/api/v4/projects/g%2Fsub%2Fapi/repository/branches?per_page=100&search=%2312`,
     );
+  });
+});
+
+describe("checking out an issue's branch", () => {
+  it("fetches the branch from origin, tracks it the first time and switches to it again later", async () => {
+    const root = mkdtempSync(join(tmpdir(), "paseo-gitlab-switch-"));
+    const run = (directory: string, ...args: string[]) =>
+      execFileSync("git", ["-C", directory, ...args], { encoding: "utf8" }).trim();
+    const commit = (directory: string, message: string) =>
+      run(
+        directory,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--no-verify",
+        "--allow-empty",
+        "-m",
+        message,
+      );
+    try {
+      const origin = join(root, "origin.git");
+      const seed = join(root, "seed");
+      const work = join(root, "work");
+      execFileSync("git", ["init", "-q", "--bare", origin]);
+      execFileSync("git", ["init", "-q", "-b", "main", seed]);
+      commit(seed, "init");
+      run(seed, "remote", "add", "origin", origin);
+      run(seed, "push", "-q", "--no-verify", "origin", "main");
+      execFileSync("git", ["clone", "-q", origin, work]);
+      run(seed, "switch", "-q", "-c", "#12-login");
+      commit(seed, "login");
+      run(seed, "push", "-q", "--no-verify", "origin", "#12-login");
+
+      await switchBranch(work, "#12-login");
+      assert.equal(run(work, "rev-parse", "--abbrev-ref", "HEAD"), "#12-login");
+      assert.equal(run(work, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/#12-login");
+
+      run(work, "switch", "-q", "main");
+      await switchBranch(work, "#12-login");
+      assert.equal(run(work, "rev-parse", "--abbrev-ref", "HEAD"), "#12-login");
+
+      await assert.rejects(switchBranch(work, "--orphan"), /is not a branch name/);
+      await assert.rejects(switchBranch(work, "#99-missing"), /#99-missing/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
