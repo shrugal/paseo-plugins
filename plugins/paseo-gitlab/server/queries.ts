@@ -907,14 +907,20 @@ export interface IssueCandidate {
 }
 
 export function issueReferences(text: string, projectPath: string): IssueCandidate[][] {
+  const group = parentGroup(projectPath);
   const seen = new Set<string>();
   const references: IssueCandidate[][] = [];
   for (const [, path = "", iid = ""] of text.matchAll(ISSUE_REFERENCE)) {
     const segments = path.split("/").slice(-MAX_REFERENCE_SEGMENTS);
-    const paths =
-      segments.at(-1) === ""
-        ? [projectPath]
-        : segments.slice(0, -1).map((_, start) => segments.slice(start).join("/"));
+    const project = segments.at(-1) ?? "";
+    const paths = project
+      ? [
+          ...new Set([
+            ...segments.slice(0, -1).map((_, start) => segments.slice(start).join("/")),
+            ...(group ? [`${group}/${project}`] : []),
+          ]),
+        ]
+      : [projectPath];
     const key = `${paths.join(" ")}#${iid}`;
     if (paths.length === 0 || seen.has(key)) {
       continue;

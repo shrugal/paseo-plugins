@@ -131,23 +131,26 @@ describe("issue references", () => {
   const ref = (projectPath: string, iid: string) => ({ projectPath, iid });
 
   it("reads full references with a prefix or a suffix, longest project path first", () => {
-    assert.deepEqual(issueReferences("g/p#12", "x/y"), [[ref("g/p", "12")]]);
-    assert.deepEqual(issueReferences("g/p#12-hotfix", "x/y"), [[ref("g/p", "12")]]);
+    assert.deepEqual(issueReferences("g/p#12", "x/y"), [[ref("g/p", "12"), ref("x/p", "12")]]);
+    assert.deepEqual(issueReferences("g/p#12-hotfix", "x/y"), [[ref("g/p", "12"), ref("x/p", "12")]]);
     assert.deepEqual(issueReferences("feat/g/sub/p#12", "x/y"), [
-      [ref("feat/g/sub/p", "12"), ref("g/sub/p", "12"), ref("sub/p", "12")],
+      [ref("feat/g/sub/p", "12"), ref("g/sub/p", "12"), ref("sub/p", "12"), ref("x/p", "12")],
     ]);
   });
 
-  it("reads a bare reference against the project, once per issue", () => {
-    assert.deepEqual(issueReferences("feat/#7", "x/y"), [[ref("x/y", "7")]]);
-    assert.deepEqual(issueReferences("Fix the test (#80), see g/p#3, x/y#80 and #80", "x/y"), [
+  it("reads #id in the same project and project#id in the same group, once per issue", () => {
+    assert.deepEqual(issueReferences("feat/#7", "x/sub/y"), [[ref("x/sub/y", "7")]]);
+    assert.deepEqual(issueReferences("p#7", "x/sub/y"), [[ref("x/sub/p", "7")]]);
+    assert.deepEqual(issueReferences("feat/p#7", "x/y"), [[ref("feat/p", "7"), ref("x/p", "7")]]);
+    assert.deepEqual(issueReferences("x/p#7", "x/y"), [[ref("x/p", "7")]]);
+    assert.deepEqual(issueReferences("Fix the test (#80), see g/p#3, y#80, x/y#80 and #80", "x/y"), [
       [ref("x/y", "80")],
-      [ref("g/p", "3")],
+      [ref("g/p", "3"), ref("x/p", "3")],
     ]);
   });
 
   it("ignores what only looks like a reference", () => {
-    for (const text of ["Port the parser to C#12", "main", "release/1.2", "issue-#12", "a/b#x"]) {
+    for (const text of ["main", "release/1.2", "a/b#x", "#x12"]) {
       assert.deepEqual(issueReferences(text, "x/y"), [], text);
     }
   });
@@ -193,8 +196,9 @@ describe("issue references", () => {
     const { handlers, calls } = fakeGitLab(() => ({
       issue0: null,
       issue1: issue("g/p", "12"),
-      issue2: { fullPath: "x/y", issue: null },
-      issue3: issue("x/y", "4"),
+      issue2: issue("x/p", "12"),
+      issue3: { fullPath: "x/y", issue: null },
+      issue4: issue("x/y", "4"),
     }));
     assert.deepEqual(await handlers.issueLinks({ projectPath: "x/y", text: "feat/g/p#12: #5 and #4" }), [
       link("g/p", "12"),
@@ -208,10 +212,12 @@ describe("issue references", () => {
           iid0: "12",
           path1: "g/p",
           iid1: "12",
-          path2: "x/y",
-          iid2: "5",
+          path2: "x/p",
+          iid2: "12",
           path3: "x/y",
-          iid3: "4",
+          iid3: "5",
+          path4: "x/y",
+          iid4: "4",
         },
       },
     ]);

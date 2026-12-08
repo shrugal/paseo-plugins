@@ -102,7 +102,8 @@ button or commands; only **Settings → GitLab** is there.
 Above the tabs, **This workspace** shows the checked-out branch: its merge request with the pipeline
 and unresolved threads, or a button to create one, and the issue the branch name refers to. That is
 a reference such as `group/project#12`, also with a prefix or suffix (`feat/group/project#12`,
-`group/project#12-hotfix`), or a bare `#12` for an issue in the workspace's project.
+`group/project#12-hotfix`), `project#12` for a project in the same group, or a bare `#12` for an issue
+in the workspace's project.
 
 Five tabs, each with a count:
 
@@ -139,7 +140,7 @@ From the detail view you can:
 
 - **Edit** the title, description, assignees, reviewers and labels in place.
 - **Close / reopen**, or toggle **draft** on an MR.
-- Open the **issue an MR's title refers to** (`#12` or `group/project#12`), shown under its branches.
+- Open the **issue an MR's title refers to** (`#12`, `project#12` or `group/project#12`), shown under its branches.
 - **Read and reply** to every thread, **resolve** and unresolve, **edit or delete**
   your own notes, and **react** with emoji.
 - Choose **Comment** (a plain note) or **Start thread** (a resolvable discussion)
