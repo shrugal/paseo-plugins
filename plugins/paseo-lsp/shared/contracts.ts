@@ -37,6 +37,11 @@ export const symbolMatch = z.object({ name: z.string().max(1000), kind: symbolKi
 export type SymbolMatch = z.output<typeof symbolMatch>;
 export const workspaceSymbols = defineRpc({ name: 'editor.workspace-symbols', input: workspace.extend({ editorId: z.string().min(1).max(100), query: z.string().min(1).max(500), buffers: z.array(buffer).max(30) }), output: z.object({ matches: z.array(symbolMatch).max(200), omitted: z.number().int().min(0), notes: z.array(z.string().max(2000)).max(32) }) });
 export type WorkspaceSymbolsResult = RpcOutput<typeof workspaceSymbols>;
+// Whether the workspace has .paseo/lsp.json or .paseo/lsp.local.json, and without either the default servers that
+// would apply there. Creating the local file turns the chosen ones on and every other one off.
+const setupServer = z.object({ name: z.string().max(200), command: z.string().max(4096), extensions: z.array(z.string().max(50)).max(200), path: z.string().max(4096) });
+export const workspaceSetup = defineRpc({ name: 'editor.workspace-setup', input: workspace, output: z.object({ configured: z.boolean(), servers: z.array(setupServer).max(200), note: z.string().max(4000).optional() }) });
+export const createLocalConfig = defineRpc({ name: 'editor.create-local-config', input: workspace.extend({ servers: z.array(z.string().min(1).max(200).regex(/^[^*]*[^*!]$/, 'Name a server without * or a final !.')).min(1).max(200) }), output: z.object({ note: z.string().max(4000) }) });
 // The servers of a workspace that are still loading for one editor, sent at once and after each change.
 export const workspaceLoading = defineSubscription({ name: 'editor.workspace-loading', input: workspace.extend({ editorId: z.string().min(1).max(100) }), event: z.object({ loading: z.array(z.string().max(200)).max(32) }) });
 export type EditorApi = {

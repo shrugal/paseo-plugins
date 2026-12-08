@@ -1,5 +1,7 @@
-import { open, realpath, stat } from 'node:fs/promises';
-import { extname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
+import { execFile } from 'node:child_process';
+import { appendFile, mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { extname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
+import { promisify } from 'node:util';
 import { contained } from './files.ts';
 import { CONFIG_FILE, LOCAL_FILE, localConfig, profile, workspaceConfig, type LocalOverride, type Profile } from '../shared/settings.ts';
 
@@ -123,6 +125,53 @@ export async function readConfig(workspaceRoot: string, defaults: Record<string,
     servers.push({ ...server, entry });
   }
   return servers.map(({ entry: _, ...server }) => server);
+}
+
+async function present(root: string, name: string) {
+  try { await contained(root, name); return true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+}
+// Whether the workspace has a config file of its own. Workspace search waits for one, since it starts every server.
+export async function hasWorkspaceConfig(workspaceRoot: string) {
+  const root = await realpath(workspaceRoot);
+  return await present(root, CONFIG_FILE) || await present(root, LOCAL_FILE);
+}
+// Without a config file, the default servers that would apply here, for the user to choose from.
+export type SetupServer = { name: string; command: string; extensions: string[]; path: string };
+export async function workspaceSetup(workspaceRoot: string, defaults: Record<string, Profile> | (() => Promise<Record<string, Profile>>)): Promise<{ configured: boolean; servers: SetupServer[]; note?: string }> {
+  if (await hasWorkspaceConfig(workspaceRoot)) return { configured: true, servers: [] };
+  try {
+    const servers = await readConfig(workspaceRoot, defaults);
+    return { configured: false, servers: servers.map(server => ({ name: server.name, command: server.command, extensions: Object.keys(server.languages), path: server.scope })) };
+  } catch (error) { return { configured: false, servers: [], note: message(error) }; }
+}
+
+const run = promisify(execFile);
+// Writes .paseo/lsp.local.json with the chosen servers on and every other one off, and keeps it out of Git: in a Git
+// repository whose rules do not ignore the file yet, the workspace's .gitignore gets an entry for it. The note says
+// what happened; a .gitignore that cannot be changed leaves the file in place and says so.
+export async function createLocalConfig(workspaceRoot: string, names: string[]): Promise<{ note: string }> {
+  const root = await realpath(workspaceRoot);
+  for (const name of [CONFIG_FILE, LOCAL_FILE]) if (await present(root, name)) throw new Error(`${name} already exists.`);
+  await mkdir(join(root, '.paseo'), { recursive: true });
+  const directory = await realpath(join(root, '.paseo'));
+  if (relative(root, directory) !== '.paseo') throw new Error('.paseo must be a directory in this workspace, not a link.');
+  const servers = { '*': false, ...Object.fromEntries(names.map(name => [name, true])) };
+  await writeFile(join(directory, 'lsp.local.json'), `${JSON.stringify({ servers }, null, 2)}\n`, { flag: 'wx' });
+  try {
+    await run('git', ['-C', root, 'check-ignore', '-q', LOCAL_FILE], { timeout: 10_000 });
+    return { note: `Created ${LOCAL_FILE}, which Git already ignores.` };
+  } catch (error) {
+    // check-ignore exits with 1 for a file it does not ignore, and otherwise outside a repository or without Git.
+    if ((error as { code?: unknown }).code !== 1) return { note: `Created ${LOCAL_FILE}.` };
+  }
+  try {
+    let text = '';
+    try { text = await readFile((await contained(root, '.gitignore')).absolute, 'utf8'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    await appendFile(join(root, '.gitignore'), `${text && !text.endsWith('\n') ? '\n' : ''}${LOCAL_FILE}\n`);
+    return { note: `Created ${LOCAL_FILE} and added it to .gitignore.` };
+  } catch (error) { return { note: `Created ${LOCAL_FILE}, but could not add it to .gitignore: ${message(error)}` }; }
 }
 
 export function selectServer(servers: ScopedServer[], file: string): ScopedServer | undefined {

@@ -13,6 +13,16 @@ export type PickerOptions = {
   // Reports the language servers that are still loading until the returned function stops it. The dialog shows a
   // spinner while any load and searches again each time one finishes.
   watch?(onChange: (loading: string[]) => void): () => void;
+  // A choice to make before the search can start; the dialog shows it first and turns into the search after it.
+  setup?: PickerSetup;
+};
+export type PickerSetup = {
+  intro: string;
+  // The choices, all ticked at first. Without any, the note explains why.
+  servers: { name: string; detail: string }[];
+  note?: string;
+  // Saves the ticked choices; a rejection shows its message and keeps the choice open.
+  create(names: string[]): Promise<void>;
 };
 
 const LIMIT = 1000;
@@ -43,6 +53,12 @@ export function symbolPicker(options: PickerOptions, filter: KindFilter, colors?
     dialog[data-lsp-rename] [data-loading][hidden] { display:none; }
     @keyframes lsp-spin { to { transform:rotate(1turn); } }
     @media (prefers-reduced-motion: reduce) { dialog[data-lsp-rename] [data-loading] { animation-duration:3s; } }
+    dialog[data-lsp-rename] [data-setup] p { margin:0 0 12px; opacity:.8; }
+    dialog[data-lsp-rename] [data-setup] fieldset { margin:0; padding:0; border:none; max-height:min(45vh,360px); overflow:auto; }
+    dialog[data-lsp-rename] [data-setup] label { display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer; white-space:nowrap; }
+    dialog[data-lsp-rename] [data-setup] label > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+    dialog[data-lsp-rename] [data-setup] input[type=checkbox] { display:inline-block; flex:none; width:auto; margin:0; padding:0; accent-color:var(--accent); }
+    dialog[data-lsp-rename] [data-setup] button:disabled { opacity:.5; cursor:default; }
   `;
   const title = document.createElement('h2'); title.textContent = options.title; title.style.marginBottom = '12px';
   const input = document.createElement('input'); input.type = 'search'; input.placeholder = 'Symbol name'; input.spellcheck = false; input.autocomplete = 'off';
@@ -52,11 +68,12 @@ export function symbolPicker(options: PickerOptions, filter: KindFilter, colors?
   const status = document.createElement('div'); status.dataset.status = ''; status.setAttribute('aria-live', 'polite');
   const kinds = document.createElement('div'); kinds.dataset.kinds = ''; kinds.setAttribute('role', 'group'); kinds.setAttribute('aria-label', 'Filter by kind');
   const spinner = document.createElement('div'); spinner.dataset.loading = ''; spinner.setAttribute('role', 'status'); spinner.hidden = true;
-  dialog.append(style, title, spinner, input, kinds, status, list); document.body.append(dialog);
+  const searching = [input, kinds, status, list];
+  dialog.append(style, title, spinner, ...(options.setup ? [] : searching)); document.body.append(dialog);
 
   let answer: { items: PickerItem[]; note?: string } | undefined, items: PickerItem[] = [], active = 0, request = 0, finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined, hold: ReturnType<typeof setTimeout> | undefined, held = false;
-  let finish!: (value: SymbolTarget | null) => void;
+  let finish!: (value: SymbolTarget | null) => void, unwatch = () => {};
   const result = new Promise<SymbolTarget | null>(resolve => {
     finish = value => { if (finished) return; finished = true; clearTimeout(timer); clearTimeout(hold); stop(); unwatch(); dialog.close(); dialog.remove(); resolve(value); };
   });
@@ -132,20 +149,58 @@ export function symbolPicker(options: PickerOptions, filter: KindFilter, colors?
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, options.debounce ?? 0); });
   let loading: string[] = [];
-  const unwatch = options.watch?.(next => {
-    if (finished) return;
-    const done = loading.some(name => !next.includes(name));
-    loading = next; spinner.hidden = !next.length;
-    const names = next.join(', ');
-    spinner.title = `Loading ${names}`; spinner.setAttribute('aria-label', next.length ? `Language servers loading: ${names}` : '');
-    if (done) { clearTimeout(timer); search(); }
-  }) ?? (() => {});
+  const start = () => {
+    unwatch = options.watch?.(next => {
+      if (finished) return;
+      const done = loading.some(name => !next.includes(name));
+      loading = next; spinner.hidden = !next.length;
+      const names = next.join(', ');
+      spinner.title = `Loading ${names}`; spinner.setAttribute('aria-label', next.length ? `Language servers loading: ${names}` : '');
+      if (done) { clearTimeout(timer); search(); }
+    }) ?? (() => {});
+    input.focus(); search();
+  };
+  // The setup is a form, so Enter in it presses Add; the search replaces it once Add has saved the choice.
+  const setup = (choice: PickerSetup) => {
+    const form = document.createElement('form'); form.dataset.setup = '';
+    const intro = document.createElement('p'); intro.textContent = choice.intro;
+    const fieldset = document.createElement('fieldset'); fieldset.setAttribute('aria-label', 'Servers');
+    const boxes = choice.servers.map(({ name, detail }) => {
+      const label = document.createElement('label'), box = document.createElement('input');
+      box.type = 'checkbox'; box.checked = true; box.value = name;
+      const caption = document.createElement('span'); caption.dataset.name = ''; caption.textContent = name;
+      const muted = document.createElement('span'); muted.dataset.muted = ''; muted.textContent = detail;
+      label.append(box, caption, muted); fieldset.append(label);
+      return box;
+    });
+    const message = document.createElement('div'); message.dataset.status = ''; message.setAttribute('aria-live', 'polite');
+    message.textContent = choice.servers.length ? '' : choice.note ?? 'There are no default servers to choose from.';
+    const footer = document.createElement('footer');
+    const add = document.createElement('button'); add.type = 'submit'; add.dataset.primary = ''; add.textContent = 'Add';
+    const update = () => { add.disabled = !boxes.some(box => box.checked); };
+    fieldset.addEventListener('change', update); update();
+    footer.append(add);
+    form.append(intro, ...(choice.servers.length ? [fieldset] : []), message, ...(choice.servers.length ? [footer] : []));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (add.disabled) return;
+      add.disabled = true; message.textContent = 'Adding…';
+      choice.create(boxes.filter(box => box.checked).map(box => box.value)).then(
+        () => { if (!finished) { form.replaceWith(...searching); start(); } },
+        error => { if (!finished) { message.textContent = error instanceof Error ? error.message : String(error); update(); } },
+      );
+    });
+    dialog.append(form);
+    return boxes[0];
+  };
   input.addEventListener('keydown', (event: KeyboardEvent) => {
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : event.key === 'PageDown' ? 10 : event.key === 'PageUp' ? -10 : 0;
     if (step) { event.preventDefault(); select(active + step); return; }
     if (event.key === 'Enter') { event.preventDefault(); if (items[active]) finish(items[active].target); }
   });
   dialog.addEventListener('cancel', (event: Event) => { event.preventDefault(); finish(null); });
-  dialog.showModal(); input.focus(); search();
+  const first = options.setup && setup(options.setup);
+  dialog.showModal();
+  if (!options.setup) start(); else first?.focus();
   return { result, cancel: () => finish(null) };
 }

@@ -1,5 +1,6 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { lookup, release, inspect, rename, restart, symbols, workspaceLoading, workspaceSymbols } from './shared/contracts.ts';
+import { createLocalConfig, lookup, release, inspect, rename, restart, symbols, workspaceLoading, workspaceSetup, workspaceSymbols } from './shared/contracts.ts';
+import { createLocalConfig as writeLocalConfig, workspaceSetup as readSetup } from './server/config.ts';
 import { Languages } from './server/languages.ts';
 import { defaultServers } from './shared/settings.ts';
 
@@ -8,11 +9,12 @@ export default function contribute(server: PluginServerContext) {
   // Subscribe notifies after each successful save or reset, so lookups read the cached document.
   let current = settings.read();
   const stopSettings = settings.subscribe(state => { current = Promise.resolve(state); });
-  const languages = new Languages(async () => {
+  const defaults = async () => {
     const state = await current;
     if (state.status !== 'ready') throw new Error(`Invalid default servers in the plugin settings: ${state.error}. Fix or reset them in Settings > Plugins > LSP.`);
     return state.values.servers;
-  });
+  };
+  const languages = new Languages(defaults);
   server.handle(lookup, async ({ workspaceId, editorId, path, kind, position, buffers }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
     if (!workspace) throw new Error('Workspace is unavailable.');
@@ -44,6 +46,16 @@ export default function contribute(server: PluginServerContext) {
     if (!workspace) throw new Error('Workspace is unavailable.');
     await languages.watchLoading(workspace.workspaceDirectory, editorId, loading => { push({ loading }).catch(() => {}); }, signal);
     if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+  });
+  server.handle(workspaceSetup, async ({ workspaceId }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    if (!workspace) throw new Error('Workspace is unavailable.');
+    return readSetup(workspace.workspaceDirectory, defaults);
+  });
+  server.handle(createLocalConfig, async ({ workspaceId, servers }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    if (!workspace) throw new Error('Workspace is unavailable.');
+    return writeLocalConfig(workspace.workspaceDirectory, servers);
   });
   server.handle(restart, async ({ workspaceId }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();

@@ -5,7 +5,7 @@ import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timer
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, ResponseError, ErrorCodes } from 'vscode-jsonrpc/node';
 import { z } from 'zod';
 import { buffer, point, range, type Target, positionOffset, diagnostic, type Inspection, type RenameResult, type SymbolsResult, type WorkspaceSymbolsResult } from '../shared/contracts.ts';
-import { readConfig, selectServer, CONFIG_FILE, LOCAL_FILE, type Profile, type ScopedServer } from './config.ts';
+import { hasWorkspaceConfig, readConfig, selectServer, CONFIG_FILE, LOCAL_FILE, type Profile, type ScopedServer } from './config.ts';
 import { extname } from 'node:path';
 import { hoverContent, signatureInfo } from './details.ts';
 import { contained, checkedText } from './files.ts';
@@ -288,6 +288,7 @@ export class Languages {
   async workspaceSymbols(root: string, editorId: string, query: string, buffers: z.output<typeof buffer>[], wait = 10_000): Promise<WorkspaceSymbolsResult> {
     if (this.stopped) throw new Error('Editor plugin stopped.');
     root = await realpath(root);
+    if (!(await hasWorkspaceConfig(root))) return { matches: [], omitted: 0, notes: [`Workspace search starts every server it uses, so it needs ${CONFIG_FILE} or ${LOCAL_FILE} to choose them.`] };
     let servers: ScopedServer[];
     try { servers = await readConfig(root, this.defaults); }
     catch (error) { await this.reconcile(root, []); throw error; }

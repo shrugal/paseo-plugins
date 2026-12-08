@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readConfig, selectServer } from '../server/config.ts';
+import { createLocalConfig, readConfig, selectServer, workspaceSetup } from '../server/config.ts';
+import { execFileSync } from 'node:child_process';
 import { Languages, configurationSection } from '../server/languages.ts';
 
 const base = { command: process.execPath, languages: { py: 'python' } };
@@ -210,6 +211,51 @@ test('.paseo/lsp.local.json turns servers on and off and merges options by wildc
     await local({});
     assert.deepEqual(await config(), {});
   } finally { await f.cleanup(); }
+});
+
+test('without a config file, workspace search waits for a chosen .paseo/lsp.local.json, which Git then ignores', async () => {
+  const f = await fixture();
+  const python = { ...base, path: '.', args: [] };
+  const defaults = { python, backend: { ...python, path: 'backend' }, ts: { ...base, command: 'tsserver', languages: { ts: 'typescript', tsx: 'typescriptreact' } }, missing: { ...python, path: 'frontend' } };
+  const local = () => readFile(join(f.root, '.paseo/lsp.local.json'), 'utf8');
+  const ignore = () => readFile(join(f.root, '.gitignore'), 'utf8');
+  const languages = new Languages(async () => defaults as never);
+  // Git also reads the user's global and system config and ignore file; this test uses none of them.
+  const environment = { ...process.env };
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(f.root, '.config') });
+  try {
+    // The choice lists the defaults that apply here, and workspace search does not start them meanwhile.
+    assert.deepEqual(await workspaceSetup(f.root, defaults as never), { configured: false, servers: [
+      { name: 'python', command: process.execPath, extensions: ['py'], path: '' },
+      { name: 'backend', command: process.execPath, extensions: ['py'], path: 'backend' },
+      { name: 'ts', command: 'tsserver', extensions: ['ts', 'tsx'], path: '' },
+    ] });
+    assert.deepEqual(await languages.workspaceSymbols(f.root, 'editor', 'greet', []), { matches: [], omitted: 0, notes: ['Workspace search starts every server it uses, so it needs .paseo/lsp.json or .paseo/lsp.local.json to choose them.'] });
+    assert.deepEqual(await workspaceSetup(f.root, {}), { configured: false, servers: [], note: 'Missing .paseo/lsp.json. Create it, or add default servers in Settings > Plugins > LSP.' });
+    // Outside Git, the file is written alone, and it turns every other server off.
+    assert.deepEqual(await createLocalConfig(f.root, ['python', 'ts']), { note: 'Created .paseo/lsp.local.json.' });
+    assert.equal(await local(), '{\n  "servers": {\n    "*": false,\n    "python": true,\n    "ts": true\n  }\n}\n');
+    assert.deepEqual((await readConfig(f.root, defaults as never)).map(server => server.name), ['python', 'ts']);
+    assert.deepEqual(await workspaceSetup(f.root, defaults as never), { configured: true, servers: [] });
+    await assert.rejects(stat(join(f.root, '.gitignore')), { code: 'ENOENT' });
+    await assert.rejects(createLocalConfig(f.root, ['python']), /\.paseo\/lsp\.local\.json already exists/);
+    // In a repository, a .gitignore without a final newline gets the entry on a line of its own.
+    await rm(join(f.root, '.paseo/lsp.local.json'));
+    execFileSync('git', ['init', '-q', f.root]);
+    await writeFile(join(f.root, '.gitignore'), 'node_modules/');
+    assert.deepEqual(await createLocalConfig(f.root, ['python']), { note: 'Created .paseo/lsp.local.json and added it to .gitignore.' });
+    assert.equal(await ignore(), 'node_modules/\n.paseo/lsp.local.json\n');
+    // A rule that already ignores the file, here for the whole folder, leaves .gitignore alone.
+    await rm(join(f.root, '.paseo/lsp.local.json'));
+    await writeFile(join(f.root, '.gitignore'), '.paseo/\n');
+    assert.deepEqual(await createLocalConfig(f.root, ['python']), { note: 'Created .paseo/lsp.local.json, which Git already ignores.' });
+    assert.equal(await ignore(), '.paseo/\n');
+    // A workspace with .paseo/lsp.json is set up already, and the file is not created beside it.
+    await rm(join(f.root, '.paseo/lsp.local.json'));
+    await f.save({ python });
+    assert.deepEqual(await workspaceSetup(f.root, defaults as never), { configured: true, servers: [] });
+    await assert.rejects(createLocalConfig(f.root, ['python']), /\.paseo\/lsp\.json already exists/);
+  } finally { process.env = environment; await languages.dispose(); await f.cleanup(); }
 });
 
 test('sessions use default servers and restart when the defaults change', async () => {
