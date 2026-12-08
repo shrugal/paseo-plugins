@@ -5,7 +5,7 @@ import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timer
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, ResponseError, ErrorCodes } from 'vscode-jsonrpc/node';
 import { z } from 'zod';
 import { buffer, point, range, type Target, positionOffset, diagnostic, type Inspection, type RenameResult, type SymbolsResult, type WorkspaceSymbolsResult } from '../shared/contracts.ts';
-import { readConfig, selectServer, CONFIG_FILE, type Profile, type ScopedServer } from './config.ts';
+import { readConfig, selectServer, CONFIG_FILE, LOCAL_FILE, type Profile, type ScopedServer } from './config.ts';
 import { extname } from 'node:path';
 import { hoverContent, signatureInfo } from './details.ts';
 import { contained, checkedText } from './files.ts';
@@ -260,7 +260,7 @@ class Session {
 }
 
 export class Languages {
-  // Default servers from the plugin's settings; .paseo/lsp.json replaces them by name.
+  // Default servers from the plugin's settings, read only for a workspace without .paseo/lsp.json.
   private defaults: () => Promise<Record<string, Profile>>;
   constructor(defaults: () => Promise<Record<string, Profile>> = async () => ({})) { this.defaults = defaults; }
   private sessions = new Map<string, Session>();
@@ -289,7 +289,7 @@ export class Languages {
     if (this.stopped) throw new Error('Editor plugin stopped.');
     root = await realpath(root);
     let servers: ScopedServer[];
-    try { servers = await readConfig(root, await this.defaults()); }
+    try { servers = await readConfig(root, this.defaults); }
     catch (error) { await this.reconcile(root, []); throw error; }
     await this.reconcile(root, servers);
     const groups = [];
@@ -342,12 +342,12 @@ export class Languages {
     if (this.stopped) throw new Error('Editor plugin stopped.');
     root = await realpath(root);
     let servers: ScopedServer[];
-    try { servers = await readConfig(root, await this.defaults()); }
+    try { servers = await readConfig(root, this.defaults); }
     catch (error) { await this.reconcile(root, []); throw error; }
     await this.reconcile(root, servers);
     const file = await contained(root, path);
     const config = selectServer(servers, file.path);
-    if (!config) throw new Error(`No LSP covers "${file.path}". Configure it in ${CONFIG_FILE} or in the plugin's default servers.`);
+    if (!config) throw new Error(`No LSP covers "${file.path}". Configure it in ${CONFIG_FILE} or ${LOCAL_FILE}, or in the plugin's default servers for workspaces without ${CONFIG_FILE}.`);
     const files = await this.files(root, servers, config, buffers);
     const active = files.find(item => item.absolute === file.absolute);
     if (!active) throw new Error('Active editor buffer was not supplied for this language server.');

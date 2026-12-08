@@ -32,9 +32,11 @@ These stay in this copy:
 - Go to symbol in file (Mod+Shift+O) and in the workspace (Mod+Alt+O), as Paseo 0.20 actions with keys users can
   change, sharing the outline's kind filter, which each device keeps in plugin settings. The workspace dialog shows a
   spinner while language servers load and searches again as each one finishes.
-- Default servers in the plugin settings, combined with each workspace's `.paseo/lsp.json`, and a settings screen
+- Default servers in the plugin settings, which stand in for a missing `.paseo/lsp.json`, and a settings screen
   that edits them, copies them as JSON and imports JSON. Upstream removed its settings screen on purpose, so these
   are not meant to go back.
+- A `.paseo/lsp.local.json` that turns servers of `.paseo/lsp.json` or the defaults on and off and merges options
+  into them, by name or wildcard, for one checkout.
 
 Everything else, including the formatting and `tsconfig.json`, is upstream's. The plugin's own
 `package-lock.json` is kept in step with `package.json`, because installs from Git run `npm ci` in the plugin

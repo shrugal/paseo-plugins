@@ -18,7 +18,7 @@ To restart the current workspace’s language servers, open the Command Center (
 
 Requires Paseo 0.20.0 or later and language servers installed on the daemon host.
 
-Default servers for every workspace on a host are set under **Settings > Plugins > LSP**. Each server has a name, command, arguments, an optional workspace path, its file extensions and language IDs, and JSON fields for initialization options and server settings. Templates add basedpyright, ty or typescript-language-server. Changes save on their own a second after the last edit, once every field is valid. **Export as JSON** copies the servers in the format of a workspace file, and **Import as JSON** merges pasted JSON in that format by name: a server replaces the one of the same name, `null` removes it, and other names are added. A workspace’s **`.paseo/lsp.json`** replaces a default server of the same name, or turns it off with `null` (for example `"python": null`). A workspace server for the same extensions at the same path wins over a default with another name, and a default whose path a workspace lacks does not apply there. A workspace without the file uses the defaults alone. For example:
+Default servers for every workspace on a host are set under **Settings > Plugins > LSP**. Each server has a name, command, arguments, an optional workspace path, its file extensions and language IDs, and JSON fields for initialization options and server settings. Templates add basedpyright, ty or typescript-language-server. Changes save on their own a second after the last edit, once every field is valid. **Export as JSON** copies the servers in the format of a workspace file, and **Import as JSON** merges pasted JSON in that format by name: a server replaces the one of the same name, `null` removes it, and other names are added. A workspace’s **`.paseo/lsp.json`** lists its servers, usually in version control. A workspace with this file uses only its servers; one without it uses the default servers, except a default whose path the workspace lacks. For example:
 
 ```json
 {
@@ -47,9 +47,21 @@ Default servers for every workspace on a host are set under **Settings > Plugins
 
 `initializationOptions` go to the server's `initialize` request. `settings` answer the server's `workspace/configuration` requests and are also sent once with `workspace/didChangeConfiguration` after startup. Write them as nested sections or as VS Code-style dotted keys, as in the example; both merge into one tree. Each server reads its own keys, as documented by that server.
 
+A workspace’s **`.paseo/lsp.local.json`** changes the servers of `.paseo/lsp.json`, or the default servers where that file is missing, for one checkout; keep it out of version control. It has the same `servers` object, where each key names the servers it changes: `true` turns a server on with its options, `false` or `null` turns it off, and an object turns it on and merges into its options, nested objects key by key, while other values such as arrays replace. An object can also add a server, with at least `command` and `languages`. A `*` in a key matches any characters, so `"*"` matches every server. When several keys match a server, they apply in order of the characters before the first `*`, fewest first, and the exact name last, so a more specific key changes the result of a broader one. A key that ends in `!`, such as `"php!"`, replaces the server's options with its object instead of merging, and `true` there restores the options from `.paseo/lsp.json` or the defaults; later keys still merge over it. For example, this turns off every server but `php`:
+
+```json
+{ "servers": { "*": false, "php": true } }
+```
+
+and this keeps the `php` server's options and adds a license key:
+
+```json
+{ "servers": { "php": { "initializationOptions": { "licenceKey": "…" } } } }
+```
+
 Omit `path` to cover the workspace root. A specified path must be an existing directory inside the workspace. For each extension, the deepest matching directory wins: `backend` covers its descendants but not `backend-other`. Multiple servers for the same language are supported; overlapping extension mappings at the same canonical directory are rejected. Each process launches with its scoped directory as **CWD**, LSP `rootUri`, and workspace folder. Relative executable paths and arguments are interpreted from that directory. Unsaved buffers are sent only to their winning profile; returned targets can still point anywhere inside the workspace.
 
-The config is read and validated on every navigation lookup. Saved changes take effect on the **next lookup**, without a plugin reload. Changes to parsed profiles restart that workspace's sessions, including buffer assignments. Invalid or missing config stops old sessions and reports an error; it never falls back to stale settings. JSON whitespace changes alone do not restart servers. The file is limited to 256 KiB.
+Both files are read and validated on every navigation lookup. Saved changes take effect on the **next lookup**, without a plugin reload. Changes to parsed profiles restart that workspace's sessions, including buffer assignments. Invalid or missing config stops old sessions and reports an error; it never falls back to stale settings. JSON whitespace changes alone do not restart servers. Each file is limited to 256 KiB.
 
 Python is verified with **basedpyright**. Install it on the daemon host, for example with `uv tool install basedpyright`, or use a project-local executable as above. A ty profile uses `"command": "ty"`, `"args": ["server"]`, and the same Python language mapping; ty itself is not yet verified. JavaScript/TypeScript needs `typescript-language-server` and `typescript` on the daemon PATH. Remove the example `backend-python` entry unless that directory and executable exist.
 

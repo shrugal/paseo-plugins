@@ -2,6 +2,7 @@ import { defineSettings } from '@getpaseo/plugin';
 import { z } from 'zod';
 
 export const CONFIG_FILE = '.paseo/lsp.json';
+export const LOCAL_FILE = '.paseo/lsp.local.json';
 export const profile = z.object({
   path: z.string().min(1).default('.'),
   command: z.string().min(1),
@@ -13,10 +14,17 @@ export const profile = z.object({
 export type Profile = z.output<typeof profile>;
 export type ProfileInput = z.input<typeof profile>;
 
-// In .paseo/lsp.json, null turns off the default server of the same name.
+// The servers of .paseo/lsp.json. An import into the default servers uses the same shape, where null removes a
+// server; .paseo/lsp.json ignores null entries.
 export const workspaceConfig = z.object({ servers: z.record(z.string().min(1), profile.nullable()) }).strict();
 
-// Host-wide default servers; each workspace's .paseo/lsp.json replaces them by name.
+// .paseo/lsp.local.json changes the servers of .paseo/lsp.json, or the default servers, in one checkout. Keys may hold
+// * wildcards and end in !. true turns a server on, false or null turns it off, and an object merges into it.
+const override = z.union([z.boolean(), z.null(), z.record(z.string(), z.unknown())]);
+export const localConfig = z.object({ servers: z.record(z.string().regex(/[^!]/, 'Name a server before the !.'), override) }).strict();
+export type LocalOverride = z.output<typeof override>;
+
+// Host-wide default servers for workspaces without a .paseo/lsp.json.
 export const defaultServers = defineSettings({
   id: 'defaults',
   scope: 'host',

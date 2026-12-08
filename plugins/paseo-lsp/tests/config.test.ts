@@ -129,7 +129,7 @@ test('server settings are pulled through workspace/configuration and pushed afte
   } finally { await languages.dispose(); await f.cleanup(); }
 });
 
-test('default servers combine with .paseo/lsp.json by name, scope and extension', async () => {
+test('default servers stand in for a missing .paseo/lsp.json and are ignored beside one', async () => {
   const f = await fixture();
   const names = async (defaults: Record<string, unknown>) => (await readConfig(f.root, defaults as never)).map(server => `${server.name}:${server.command}`).sort();
   const python = { ...base, path: '.', args: [] };
@@ -137,21 +137,78 @@ test('default servers combine with .paseo/lsp.json by name, scope and extension'
     // Without a workspace file, the defaults apply; without either, the error names both places.
     assert.deepEqual(await names({ python }), [`python:${process.execPath}`]);
     await assert.rejects(readConfig(f.root, {}), /Missing \.paseo\/lsp\.json.*Settings/);
-    // A workspace entry replaces the default of the same name, and null turns it off.
-    await f.save({ python: { ...base, command: 'workspace-python' } });
-    assert.deepEqual(await names({ python }), ['python:workspace-python']);
-    await f.save({ python: null, ts: { ...base, languages: { ts: 'typescript' } } });
-    assert.deepEqual(await names({ python }), [`ts:${process.execPath}`]);
-    // A workspace server for the same extensions at the same scope wins over a differently named default.
-    await f.save({ ty: { ...base, command: 'ty' } });
-    assert.deepEqual(await names({ python }), ['ty:ty']);
-    // A deeper default still applies under a workspace root server; a default whose path is missing here is skipped.
-    assert.deepEqual(await names({ backend: { ...python, path: 'backend' }, missing: { ...python, path: 'frontend' }, file: { ...python, path: 'main.py' } }), [`backend:${process.execPath}`, 'ty:ty']);
-    // Broken defaults still fail loudly.
+    // A default whose path is missing here is skipped, and broken defaults fail loudly.
+    assert.deepEqual(await names({ python, backend: { ...python, path: 'backend' }, missing: { ...python, path: 'frontend' }, file: { ...python, path: 'main.py' } }), [`backend:${process.execPath}`, `python:${process.execPath}`]);
     await assert.rejects(readConfig(f.root, { outside: { ...python, path: '../' } }), /Invalid default server: .*inside/);
     await assert.rejects(readConfig(f.root, { a: { ...python, languages: { rs: 'rust' } }, b: { ...python, languages: { rs: 'rust' } } }), /Invalid default servers: .*overlap/);
+    // A workspace file replaces the defaults as a whole: other names do not join it, and its null entries do nothing.
+    await f.save({ python: null, ts: { ...base, languages: { ts: 'typescript' } } });
+    assert.deepEqual(await names({ python, rust: { ...python, languages: { rs: 'rust' } } }), [`ts:${process.execPath}`]);
+    // Defaults are not even read beside it, so broken ones do not matter there.
+    assert.deepEqual((await readConfig(f.root, async () => { throw new Error('read the defaults'); })).map(server => server.name), ['ts']);
+    assert.equal((await readConfig(f.root, { outside: { ...python, path: '../' } })).length, 1);
     await f.save({ python: { ...base, typo: true } });
     await assert.rejects(readConfig(f.root, { python }), /Invalid \.paseo\/lsp\.json/);
+  } finally { await f.cleanup(); }
+});
+
+test('.paseo/lsp.local.json turns servers on and off and merges options by wildcard, prefix and name', async () => {
+  const f = await fixture();
+  const local = (servers: unknown) => writeFile(join(f.root, '.paseo/lsp.local.json'), typeof servers === 'string' ? servers : JSON.stringify({ servers }));
+  const config = async (defaults: Record<string, unknown> = {}) => Object.fromEntries((await readConfig(f.root, defaults as never)).map(({ name, command, args, path, initializationOptions, settings }) => [name, { command, args, path, initializationOptions, settings }]));
+  const php = { ...base, languages: { php: 'php' }, initializationOptions: { storage: '/tmp', nested: { a: 1, b: 2 } } };
+  const servers = { php, python: base, 'python-backend': { ...base, path: 'backend' }, ts: { ...base, languages: { ts: 'typescript' } } };
+  try {
+    await f.save(servers);
+    // Turn every server off but one, which keeps its options.
+    await local({ '*': false, php: true });
+    assert.deepEqual(await config(), { php: { command: process.execPath, args: [], path: '.', initializationOptions: php.initializationOptions, settings: undefined } });
+    // An object merges nested objects key by key and leaves the other servers alone.
+    await local({ php: { initializationOptions: { licenseKey: 'key', nested: { b: 3 } } } });
+    let result = await config();
+    assert.deepEqual(result.php.initializationOptions, { storage: '/tmp', nested: { a: 1, b: 3 }, licenseKey: 'key' });
+    assert.deepEqual(Object.keys(result), ['php', 'python', 'python-backend', 'ts']);
+    // Keys apply by the length of their part before the *, not by their order in the file, and the exact name last.
+    await local({ python: { settings: { level: 'exact' } }, 'python*': { settings: { level: 'python*', python: true } }, 'py*': { settings: { level: 'py*', py: true } }, '*': { args: ['--all'], settings: { level: '*' } } });
+    result = await config();
+    assert.deepEqual(result.python.settings, { level: 'exact', python: true, py: true });
+    assert.deepEqual(result['python-backend'].settings, { level: 'python*', python: true, py: true });
+    assert.deepEqual([result.php.settings, result.ts.args], [{ level: '*' }, ['--all']]);
+    // A key with ! replaces the options, and later keys still merge over it; true! restores the source's options.
+    await local({ '*': { settings: { all: true } }, 'ph*!': { command: 'other-php', languages: { php: 'php' } }, php: { args: ['--stdio'] }, 'ts!': true });
+    result = await config();
+    assert.deepEqual(result.php, { command: 'other-php', args: ['--stdio'], path: '.', initializationOptions: undefined, settings: undefined });
+    assert.deepEqual([result.python.settings, result.ts.settings], [{ all: true }, undefined]);
+    // A more specific object turns a server back on; true or an incomplete object cannot add one, a full object can.
+    await local({ '*': false, ts: { args: ['--ts'] }, rust: true, go: { command: 'gopls', languages: { go: 'go' } } });
+    assert.deepEqual(Object.entries(await config()).map(([name, server]) => [name, server.command, server.args]), [['ts', process.execPath, ['--ts']], ['go', 'gopls', []]]);
+    await local({ rust: { args: [] } });
+    await assert.rejects(readConfig(f.root), /Invalid \.paseo\/lsp\.local\.json: Server "rust"/);
+    // A key in the wrong place, a typo even in a key that matches nothing, and an overlap it causes are its errors.
+    await local('{ "*": false }');
+    await assert.rejects(readConfig(f.root), /Invalid \.paseo\/lsp\.local\.json: Put the servers under "servers"/);
+    await local({ 'zz*': { initializationOption: {} } });
+    await assert.rejects(readConfig(f.root), /Invalid \.paseo\/lsp\.local\.json: "zz\*"/);
+    await local({ '!': false });
+    await assert.rejects(readConfig(f.root), /Invalid \.paseo\/lsp\.local\.json/);
+    await local({ ts: { languages: { py: 'python' } } });
+    await assert.rejects(readConfig(f.root), /Invalid \.paseo\/lsp\.local\.json: Servers "python" and "ts" overlap/);
+    // A "__proto__" key is copied as a plain key.
+    await local('{ "servers": { "php": { "initializationOptions": { "nested": { "__proto__": { "polluted": true } } } } } }');
+    const nested = (await config()).php.initializationOptions!.nested as object;
+    assert.ok(Object.hasOwn(nested, '__proto__') && Object.getPrototypeOf(nested) === Object.prototype);
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+    // Without .paseo/lsp.json, the file changes the default servers, and a default it changes is still skipped
+    // where its path is missing.
+    await rm(join(f.root, '.paseo/lsp.json'));
+    await local({ '*': { settings: { local: true } } });
+    result = await config({ php, frontend: { ...base, path: 'frontend' } });
+    assert.deepEqual([Object.keys(result), result.php.settings], [['php'], { local: true }]);
+    // With neither a workspace file nor defaults, the file alone can define servers.
+    await local({ go: { command: 'gopls', languages: { go: 'go' } } });
+    assert.deepEqual(Object.keys(await config()), ['go']);
+    await local({});
+    assert.deepEqual(await config(), {});
   } finally { await f.cleanup(); }
 });
 
@@ -169,6 +226,13 @@ test('sessions use default servers and restart when the defaults change', async 
     defaults = { python: { ...(defaults.python as object), initializationOptions: { changed: true } } };
     await lookup();
     assert.equal(await starts(), 2);
+    // A change in .paseo/lsp.local.json restarts the sessions too, and one that turns the server off stops them.
+    await writeFile(join(f.root, '.paseo/lsp.local.json'), JSON.stringify({ servers: { python: { settings: { local: true } } } }));
+    await lookup();
+    assert.equal(await starts(), 3);
+    await writeFile(join(f.root, '.paseo/lsp.local.json'), JSON.stringify({ servers: { '*': false } }));
+    await assert.rejects(lookup(), /No LSP covers/);
+    await rm(join(f.root, '.paseo/lsp.local.json'));
     defaults = {};
     await assert.rejects(lookup(), /Missing/);
   } finally { await languages.dispose(); await f.cleanup(); }

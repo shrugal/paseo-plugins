@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useSettings, type PluginSurfaceProps } from '@getpaseo/plugin/client';
 import { Icon, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, TextInput, copyText, useToast } from '@getpaseo/plugin/client/ui';
-import { CONFIG_FILE, defaultServers, type DefaultServers } from '../shared/settings.ts';
+import { CONFIG_FILE, LOCAL_FILE, defaultServers, type DefaultServers } from '../shared/settings.ts';
 import { configJson, fromDrafts, importDrafts, newKey, presetDraft, presets, sameValues, toDrafts, type ServerDraft } from './settings-draft.ts';
 
 type Colors = PluginSurfaceProps['theme']['colors'];
 type Draft = { revision: string; servers: ServerDraft[]; dirty: boolean; version: number; generation: number };
 
-const INTRO = `Default servers apply to every workspace on this host. A workspace's ${CONFIG_FILE} replaces a server of the same name, or turns it off with null. A workspace server for the same extensions at the same path wins over a default with another name, and a default whose path a workspace lacks does not apply there.`;
+const INTRO = `Default servers apply to every workspace on this host that has no ${CONFIG_FILE}; a workspace with one uses only its own servers. A default whose path a workspace lacks does not apply there. A workspace's ${LOCAL_FILE} can change or turn off these servers by name, as it can those of ${CONFIG_FILE}.`;
 const IMPORT = `Paste servers in the format of ${CONFIG_FILE}. A server replaces the one of the same name, null removes it, and other names are added.`;
 
 function styles(colors: Colors) {
@@ -51,7 +51,7 @@ function ServerCard({ server, generation, errors, change, remove, s, colors }: {
   const error = (field: string) => errors[`${server.key}.${field}`];
   return <SettingsSection title={server.name.trim() || 'Unnamed server'}>
     <SettingsCard>
-      <SettingsInput key={`${id}-name`} label="Name" hint={`The key in ${CONFIG_FILE}; a workspace entry with this name replaces this server.`} initialValue={server.name} placeholder="python" error={error('name')} onChangeText={name => change(item => ({ ...item, name }))} />
+      <SettingsInput key={`${id}-name`} label="Name" hint={`The server's key, which ${LOCAL_FILE} uses to change or turn off this server.`} initialValue={server.name} placeholder="python" error={error('name')} onChangeText={name => change(item => ({ ...item, name }))} />
       <SettingsInput key={`${id}-command`} label="Command" hint="An executable on the daemon host, on its PATH or as a path." initialValue={server.command} placeholder="basedpyright-langserver" error={error('command')} onChangeText={command => change(item => ({ ...item, command }))} />
       <SettingsInput key={`${id}-path`} label="Path" hint="The workspace directory the server covers, runs in and uses as its root. Empty is the workspace root." initialValue={server.path} placeholder="." error={error('path')} onChangeText={path => change(item => ({ ...item, path }))} />
       <Block label="Arguments" hint="One argument per field, passed as is." s={s}>

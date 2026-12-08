@@ -87,9 +87,9 @@ export function fromDrafts(drafts: ServerDraft[]): { values?: DefaultServers; er
   return { values: parsed.data, errors };
 }
 
-// Pasted servers in the shape of .paseo/lsp.json merge by name, as a workspace file does: a server replaces the
-// draft of the same name in its place, null removes it, and other names are added at the end. The merged servers
-// are validated as a whole, so an import that would leave them unsaveable changes nothing.
+// Pasted servers in the shape of .paseo/lsp.json merge by name: a server replaces the draft of the same name in its
+// place, null removes it, and other names are added at the end. The merged servers are validated as a whole, so an
+// import that would leave them unsaveable changes nothing.
 export type Imported = { drafts: ServerDraft[]; added: number; replaced: number; removed: number };
 export function importDrafts(text: string, drafts: ServerDraft[]): Imported | { error: string } {
   if (!text.trim()) return { error: 'Paste the JSON to import.' };
