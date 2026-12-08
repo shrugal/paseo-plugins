@@ -594,6 +594,17 @@ const BRANCHES = [
     hours: 5,
   },
   {
+    name: "#88-stale-search",
+    default: false,
+    protected: false,
+    merged: false,
+    can_push: true,
+    sha: "5ea4c088cafe",
+    title: "Invalidate the search cache on save",
+    author: you,
+    hours: 1,
+  },
+  {
     name: "126-flaky-checkout",
     default: false,
     protected: false,

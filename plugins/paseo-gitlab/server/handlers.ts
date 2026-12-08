@@ -112,6 +112,7 @@ import {
   issueLinksQuery,
   issueLinksVariables,
   issueReferences,
+  refersToIssue,
   toIssueLinks,
   toRelatedMergeRequests,
   type RawIssueLinks,
@@ -1300,6 +1301,23 @@ export function createHandlers(deps: AuthDeps) {
         rest<RawRestMergeRequest[]>(connection, `${issuePath}/closed_by?per_page=100`, deps.fetch),
       ]);
       return toRelatedMergeRequests(related, closing);
+    },
+
+    async issueBranches(input: {
+      projectPath: string;
+      issueProjectPath: string;
+      iid: string;
+    }): Promise<string[]> {
+      const connection = await requireConnection(deps);
+      const branches = await rest<{ name: string }[]>(
+        connection,
+        `${projectPath(input.projectPath)}/repository/branches?per_page=100&search=${encodeURIComponent(`#${input.iid}`)}`,
+        deps.fetch,
+      );
+      const issue = { projectPath: input.issueProjectPath, iid: input.iid };
+      return branches
+        .map((branch) => branch.name)
+        .filter((name) => refersToIssue(name, input.projectPath, issue));
     },
 
     async failedJobLogs(detail: Detail): Promise<FailedJobLog[]> {

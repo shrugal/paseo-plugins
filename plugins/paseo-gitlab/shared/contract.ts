@@ -480,6 +480,12 @@ export const issueMergeRequestsRpc = defineRpc({
   output: z.array(RelatedMergeRequestSchema),
 });
 
+export const issueBranchesRpc = defineRpc({
+  name: "gitlab.issue.branches",
+  input: z.object({ projectPath: z.string(), issueProjectPath: z.string(), iid: z.string() }),
+  output: z.array(z.string()),
+});
+
 export const agentPromptRpc = defineRpc({
   name: "gitlab.agent.prompt",
   input: z.union([

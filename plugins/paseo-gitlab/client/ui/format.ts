@@ -112,6 +112,21 @@ export function formatSize(bytes: number): string {
   return kilobytes < 1024 ? `${Math.round(kilobytes)} KB` : `${(kilobytes / 1024).toFixed(1)} MB`;
 }
 
+function parentPath(path: string): string | null {
+  const slash = path.lastIndexOf("/");
+  return slash > 0 ? path.slice(0, slash).toLowerCase() : null;
+}
+
+export function relativeReference(issue: { projectPath: string; iid: string }, from: string): string {
+  if (issue.projectPath.toLowerCase() === from.toLowerCase()) {
+    return `#${issue.iid}`;
+  }
+  const group = parentPath(issue.projectPath);
+  return group && group === parentPath(from)
+    ? `${issue.projectPath.slice(group.length + 1)}#${issue.iid}`
+    : `${issue.projectPath}#${issue.iid}`;
+}
+
 export function logText(lines: LogLine[]): string {
   return lines.map((line) => line.segments.map((segment) => segment.text).join("")).join("\n");
 }

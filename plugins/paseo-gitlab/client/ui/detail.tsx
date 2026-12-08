@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { openExternalUrl } from "@getpaseo/plugin/client";
+import { openExternalUrl, useWorkspace } from "@getpaseo/plugin/client";
 import { useRpc } from "../account";
 import { TextInput, useToast } from "@getpaseo/plugin/client/react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import {
   applySuggestionRpc,
   deleteNoteRpc,
   detailRpc,
+  issueBranchesRpc,
   issueLinksRpc,
   issueMergeRequestsRpc,
   markdownPreviewRpc,
@@ -23,6 +24,7 @@ import {
   toggleReactionRpc,
   updateItemRpc,
   updateNoteRpc,
+  workspaceRpc,
   type Detail,
   type Discussion,
   type ItemRef,
@@ -45,11 +47,27 @@ import {
   PersonChip,
   PipelineDot,
 } from "./common";
-import { fittingCount, humanize, mergeStatusLabel, shortReference, timeAgo } from "./format";
+import {
+  fittingCount,
+  humanize,
+  mergeStatusLabel,
+  relativeReference,
+  shortReference,
+  timeAgo,
+} from "./format";
 import { SendToAgentButton } from "./agent";
 import { LabelPicker, PeoplePicker } from "./picker";
 import { draftsKey, MergePanel, Reactions, ReviewBar } from "./review";
-import { DETAIL_REFRESH_MS, detailKey, issueLinksKey, issueMergeRequestsKey, LISTS_KEY } from "./queries";
+import { CreateBranchDialog } from "./branch-dialog";
+import {
+  DETAIL_REFRESH_MS,
+  detailKey,
+  issueBranchesKey,
+  issueLinksKey,
+  issueMergeRequestsKey,
+  LISTS_KEY,
+} from "./queries";
+import { workspaceKey } from "./workspace-card";
 import { FONT, type Styles } from "./styles";
 
 export type Ui = { theme: PluginTheme; styles: Styles; host: string; workspaceId: string };
@@ -613,6 +631,66 @@ function IssueLinksRow({ detail, onOpen, ui }: { detail: Detail; onOpen: (ref: I
   );
 }
 
+function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
+  const { styles, theme } = ui;
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const readWorkspace = useRpc(workspaceRpc);
+  const readIssueBranches = useRpc(issueBranchesRpc);
+  const directory = useWorkspace(ui.workspaceId, (workspace) => workspace.directory);
+  const [creating, setCreating] = useState(false);
+  const workspace = useQuery({
+    queryKey: workspaceKey(directory ?? ""),
+    queryFn: () => readWorkspace({ directory: directory ?? "" }),
+    enabled: Boolean(directory),
+  });
+  const checkout = workspace.data?.checkout ?? null;
+  const projectPath = checkout?.projectPath ?? detail.projectPath;
+  const key = issueBranchesKey(projectPath, detail.projectPath, detail.iid);
+  const branches = useQuery({
+    queryKey: key,
+    queryFn: () => readIssueBranches({ projectPath, issueProjectPath: detail.projectPath, iid: detail.iid }),
+    enabled: !directory || !workspace.isPending,
+    refetchInterval: DETAIL_REFRESH_MS,
+  });
+  if (branches.isPending) {
+    return null;
+  }
+  return (
+    <EditableRow label={branches.data && branches.data.length > 1 ? "Branches" : "Branch"} ui={ui}>
+      {branches.isError ? (
+        <Text style={styles.error}>{errorText(branches.error)}</Text>
+      ) : branches.data.length > 0 ? (
+        <View style={styles.chips}>
+          {branches.data.map((name) => (
+            <View key={name} style={styles.badge}>
+              <Text style={styles.badgeLabel} selectable numberOfLines={1}>
+                {name}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <View style={styles.row}>
+          <Button label="Create branch" onPress={() => setCreating(true)} styles={styles} theme={theme} />
+        </View>
+      )}
+      <CreateBranchDialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        projectPath={projectPath}
+        currentBranch={checkout?.branch ?? null}
+        initialName={relativeReference(detail, projectPath)}
+        onCreated={(name) => {
+          toast.show(`Created ${name}`, { variant: "success" });
+          void queryClient.invalidateQueries({ queryKey: key });
+        }}
+        ui={ui}
+      />
+    </EditableRow>
+  );
+}
+
 function RelatedMergeRequests({
   detail,
   onOpen,
@@ -1049,7 +1127,11 @@ export function ItemDetail({
               )}
             </EditableRow>
             <EditableRow label="Milestone" value={detail.milestone} ui={ui} />
-            <EditableRow label="Branches" value={branches} ui={ui} />
+            {isMr ? (
+              <EditableRow label="Branches" value={branches} ui={ui} />
+            ) : (
+              <IssueBranchRow detail={detail} ui={ui} />
+            )}
             {isMr ? <IssueLinksRow detail={detail} onOpen={onOpenItem} ui={ui} /> : null}
             {isMr ? (
               <EditableRow label="Status" value={mergeStatusLabel(detail.mergeStatus) ?? "—"} ui={ui} />

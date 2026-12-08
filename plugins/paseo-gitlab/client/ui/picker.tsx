@@ -10,7 +10,7 @@ import type { Styles } from "./styles";
 
 type Ui = { theme: PluginTheme; styles: Styles };
 
-function useDebounced(value: string, delayMs = 250): string {
+export function useDebounced(value: string, delayMs = 250): string {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(value), delayMs);

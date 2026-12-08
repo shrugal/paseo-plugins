@@ -935,6 +935,15 @@ export function issueReferences(text: string, projectPath: string): IssueCandida
   return references;
 }
 
+export function refersToIssue(text: string, projectPath: string, issue: IssueCandidate): boolean {
+  const issuePath = issue.projectPath.toLowerCase();
+  return issueReferences(text, projectPath).some((candidates) =>
+    candidates.some(
+      (candidate) => candidate.iid === issue.iid && candidate.projectPath.toLowerCase() === issuePath,
+    ),
+  );
+}
+
 export function issueLinksQuery(count: number): string {
   const indexes = Array.from({ length: count }, (_, index) => index);
   return `

@@ -22,6 +22,14 @@ export function issueMergeRequestsKey(projectPath: string, iid: string) {
   return ["gitlab", "issue-merge-requests", projectPath, iid] as const;
 }
 
+export function issueBranchesKey(projectPath: string, issueProjectPath: string, iid: string) {
+  return ["gitlab", "issue-branches", projectPath, issueProjectPath, iid] as const;
+}
+
+export function branchesKey(projectPath: string, search: string) {
+  return ["gitlab", "repo", "branches", projectPath, search] as const;
+}
+
 export function jobLogKey(projectPath: string, jobId: string) {
   return ["gitlab", "job-log", projectPath, jobId] as const;
 }

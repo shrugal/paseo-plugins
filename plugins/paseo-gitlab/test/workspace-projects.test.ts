@@ -4,9 +4,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { relativeReference } from "../client/ui/format";
 import { createHandlers } from "../server/handlers";
 import {
   issueReferences,
+  refersToIssue,
   parentGroup,
   toGroupProjects,
   toWorkspaceMergeRequest,
@@ -263,5 +265,66 @@ describe("issue references", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("an issue's branches", () => {
+  const issue = { projectPath: "g/sub/web", iid: "12" };
+
+  it("names the issue relative to the repository, as GitLab does", () => {
+    assert.equal(relativeReference(issue, "g/sub/web"), "#12");
+    assert.equal(relativeReference(issue, "G/Sub/Web"), "#12");
+    assert.equal(relativeReference(issue, "g/sub/api"), "web#12");
+    assert.equal(relativeReference(issue, "g/api"), "g/sub/web#12");
+    assert.equal(relativeReference(issue, "other/api"), "g/sub/web#12");
+  });
+
+  it("finds the issue again in a branch named after that reference", () => {
+    for (const repository of ["g/sub/web", "g/sub/api", "g/api"]) {
+      const reference = relativeReference(issue, repository);
+      for (const name of [reference, `${reference}-login`, `feat/${reference}`]) {
+        assert.ok(refersToIssue(name, repository, issue), `${name} in ${repository}`);
+      }
+    }
+    assert.ok(!refersToIssue("#120", "g/sub/web", issue));
+    assert.ok(!refersToIssue("#12", "g/sub/api", issue));
+    assert.ok(!refersToIssue("other/web#12", "g/api", issue));
+  });
+
+  it("searches the repository's branches for the issue number and keeps those that name the issue", async () => {
+    const urls: string[] = [];
+    const handlers = createHandlers({
+      secrets: { read: async () => "token", write: async () => {}, remove: async () => {} },
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json(
+          [
+            "#12",
+            "#120-other",
+            "feat/#12-login",
+            "api#12",
+            "web#12-x",
+            "fix/web#12",
+            "g/sub/web#12",
+            "g/other#12",
+          ].map((name) => ({ name })),
+        );
+      }) as unknown as typeof fetch,
+      readHost: () => HOST,
+      writeHost() {},
+      clearHost() {},
+    });
+    assert.deepEqual(
+      await handlers.issueBranches({ projectPath: "g/sub/api", issueProjectPath: "g/sub/web", iid: "12" }),
+      ["web#12-x", "fix/web#12", "g/sub/web#12"],
+    );
+    assert.deepEqual(
+      await handlers.issueBranches({ projectPath: "g/sub/web", issueProjectPath: "g/sub/web", iid: "12" }),
+      ["#12", "feat/#12-login", "web#12-x", "fix/web#12", "g/sub/web#12"],
+    );
+    assert.equal(
+      urls[0],
+      `${HOST}/api/v4/projects/g%2Fsub%2Fapi/repository/branches?per_page=100&search=%2312`,
+    );
   });
 });
