@@ -621,6 +621,7 @@ export class SyncEngine {
           name: view.names.get(id) ?? null,
           installed,
           mode,
+          allSettingsExcluded: scope.keepsAllSettings(id),
           settings,
           note: this.pluginNote(id, installed, mode),
         };

@@ -35,7 +35,7 @@ to all of its links and feed subscribers except the one it came from. A host onl
 that is newer than its own, so forwarding ends.
 
 Each host also publishes a `host/<serverId>` entry with the plugins and settings groups it keeps out of
-sync, and publishes it again once a day. When a plugin is turned back on, the host sends its own version
+sync (`<plugin>/*` for all of a plugin's settings), and publishes it again once a day. When a plugin is turned back on, the host sends its own version
 only if no other host that announced itself in the last 30 days syncs the plugin. Announcements older
 than that are dropped.
 

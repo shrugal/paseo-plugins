@@ -20,7 +20,7 @@ import {
   type PluginStatus,
   type SyncStatus,
 } from "../shared/contract";
-import { syncSettings, type SyncConfig } from "../shared/settings";
+import { allSettingsRule, syncSettings, type SyncConfig } from "../shared/settings";
 import { HostsSection } from "./hosts";
 import { capitalize, clock, errorText, makeStyles, toggle, type Styles } from "./styles";
 
@@ -28,7 +28,9 @@ const PLUGINS_INFO =
   "A plugin's switch covers only this host. Off, this host neither sends its changes to the plugin nor " +
   "applies changes from other hosts, but it still passes them on. The switch itself installs or removes " +
   "nothing. To remove a plugin only here, turn it off first, then uninstall it. Turned back on, the plugin " +
-  "takes the version the other hosts sync. If no other host syncs it, this host's version is sent instead.";
+  "takes the version the other hosts sync. If no other host syncs it, this host's version is sent instead. " +
+  "Turn off All settings under a plugin to sync only the plugin, so its settings, including ones it saves " +
+  "later, stay as they are on this host.";
 
 export function SyncSettings({ theme }: PluginSurfaceProps) {
   const styles = useMemo(() => makeStyles(theme), [theme]);
@@ -181,22 +183,56 @@ function PluginRows({
         disabled={saving}
         onValueChange={setSynced}
       />
-      {synced && !self
-        ? plugin.settings.map((group) => (
-            <SettingsSwitch
-              key={group.id}
-              label={`↳ ${capitalize(group.id)} settings`}
-              hint={group.fields.length > 0 ? `Kept on this host: ${group.fields.join(", ")}` : undefined}
-              value={!group.excluded}
-              disabled={saving}
-              onValueChange={(on) =>
-                update({
-                  excludeSettings: toggle(config.excludeSettings, `${plugin.id}/${group.id}`, !on),
-                })
-              }
-            />
-          ))
-        : null}
+      {synced && !self ? (
+        <SettingsRows plugin={plugin} config={config} saving={saving} update={update} />
+      ) : null}
+    </>
+  );
+}
+
+function SettingsRows({
+  plugin,
+  config,
+  saving,
+  update,
+}: {
+  plugin: PluginStatus;
+  config: SyncConfig;
+  saving: boolean;
+  update: (patch: Partial<SyncConfig>) => void;
+}) {
+  const all = !plugin.allSettingsExcluded;
+  // A single group needs its own switch only to turn it back on; "All settings" covers it otherwise.
+  const groups = !all
+    ? []
+    : plugin.settings.length > 1
+      ? plugin.settings
+      : plugin.settings.filter((group) => group.excluded);
+  return (
+    <>
+      <SettingsSwitch
+        label="↳ All settings"
+        hint={all ? undefined : "Only the plugin syncs. Its settings stay as they are on this host."}
+        value={all}
+        disabled={saving}
+        onValueChange={(on) =>
+          update({ excludeSettings: toggle(config.excludeSettings, allSettingsRule(plugin.id), !on) })
+        }
+      />
+      {groups.map((group) => (
+        <SettingsSwitch
+          key={group.id}
+          label={`↳ ${capitalize(group.id)} settings`}
+          hint={group.fields.length > 0 ? `Kept on this host: ${group.fields.join(", ")}` : undefined}
+          value={!group.excluded}
+          disabled={saving}
+          onValueChange={(on) =>
+            update({
+              excludeSettings: toggle(config.excludeSettings, `${plugin.id}/${group.id}`, !on),
+            })
+          }
+        />
+      ))}
     </>
   );
 }

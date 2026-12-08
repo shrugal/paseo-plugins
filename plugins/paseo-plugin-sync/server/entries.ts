@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { allSettingsRule } from "../shared/settings";
 import type { Stamp } from "./clock";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -55,7 +56,11 @@ export function hostOf(key: string): string | null {
 export function excludedBy(rules: readonly string[], key: string): boolean {
   const parsed = parseKey(key);
   if (!parsed || rules.includes(parsed.pluginId)) return true;
-  return parsed.type === "settings" && rules.includes(`${parsed.pluginId}/${parsed.settingsId}`);
+  return (
+    parsed.type === "settings" &&
+    (rules.includes(`${parsed.pluginId}/${parsed.settingsId}`) ||
+      rules.includes(allSettingsRule(parsed.pluginId)))
+  );
 }
 
 export function parseKey(key: string): EntryKey | null {
@@ -118,7 +123,7 @@ export class Scope {
     this.keys = keys;
   }
 
-  /** The plugins and settings groups this host keeps out of sync, without single fields. */
+  /** The plugins and settings groups (`plugin/*` for all of them) this host keeps out of sync, without single fields. */
   rules(): string[] {
     return [...this.plugins, ...this.settings].sort();
   }
@@ -127,7 +132,14 @@ export class Scope {
     const parsed = parseKey(key);
     if (!parsed || this.plugins.has(parsed.pluginId)) return false;
     if (parsed.type === "plugin") return true;
-    return !this.settings.has(`${parsed.pluginId}/${parsed.settingsId}`);
+    return (
+      !this.keepsAllSettings(parsed.pluginId) && !this.settings.has(`${parsed.pluginId}/${parsed.settingsId}`)
+    );
+  }
+
+  /** Whether all of the plugin's settings, including groups it adds later, stay on this host. */
+  keepsAllSettings(pluginId: string): boolean {
+    return this.settings.has(allSettingsRule(pluginId));
   }
 
   excludedFields(key: string): ReadonlySet<string> {

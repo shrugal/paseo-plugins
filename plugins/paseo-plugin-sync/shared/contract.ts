@@ -65,6 +65,7 @@ export const pluginStatusSchema = z.object({
   name: z.string().nullable(),
   installed: z.boolean(),
   mode: z.enum(["synced", "excluded", "local"]),
+  allSettingsExcluded: z.boolean(),
   settings: z.array(
     z.object({
       id: z.string(),

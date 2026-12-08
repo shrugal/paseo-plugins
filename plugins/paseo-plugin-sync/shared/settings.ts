@@ -18,3 +18,8 @@ export const syncSettings = defineSettings({
 export type SyncConfig = z.infer<typeof syncSettings.schema>;
 
 export const DEFAULT_CONFIG: SyncConfig = syncSettings.schema.parse({});
+
+/** The `excludeSettings` rule that keeps all of a plugin's settings on this host, including groups it adds later. */
+export function allSettingsRule(pluginId: string): string {
+  return `${pluginId}/*`;
+}

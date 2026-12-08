@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REMOVED, Scope, type Entry } from "../server/entries";
+import { REMOVED, Scope, settingsKey, type Entry } from "../server/entries";
 import { emptyState, Replica } from "../server/replica";
 import { DEMO, DEMO_SETTINGS, gitPlugin, registryPlugin, settings, snapshot } from "./helpers";
 
@@ -142,6 +142,39 @@ test("an excluded settings group is neither published nor applied", () => {
   );
   b.receive([{ key: DEMO_SETTINGS, stamp: { time: 5000, counter: 0, host: "a" }, value: settings({}) }]);
   assert.deepEqual(b.pending(local, scope), []);
+});
+
+test("a plugin whose settings all stay here syncs, but none of its settings groups do", () => {
+  const scope = new Scope({ plugins: [], settings: ["demo/*"] });
+  const later = settingsKey("demo", "later");
+  const b = replica("b");
+  const local = snapshot({
+    [DEMO]: gitPlugin("r1"),
+    [DEMO_SETTINGS]: settings({ theme: "dark" }),
+    [later]: settings({ added: true }),
+  });
+  assert.deepEqual(
+    b.scan(local, scope).map((entry) => entry.key),
+    [DEMO],
+  );
+  b.receive([
+    { key: DEMO, stamp: { time: 5000, counter: 0, host: "a" }, value: gitPlugin("r2") },
+    { key: DEMO_SETTINGS, stamp: { time: 5000, counter: 0, host: "a" }, value: settings({}) },
+    { key: later, stamp: { time: 5000, counter: 0, host: "a" }, value: settings({}) },
+  ]);
+  assert.deepEqual(
+    b.pending(local, scope).map((entry) => entry.key),
+    [DEMO],
+  );
+  assert.equal(scope.keepsAllSettings("demo"), true);
+  assert.equal(scope.keepsAllSettings("other"), false);
+});
+
+test("a host that keeps all of a plugin's settings still counts as syncing the plugin", () => {
+  const a = replica("a");
+  a.receive([replica("b").announce(new Scope({ plugins: [], settings: ["demo/*"] }).rules())!]);
+  assert.equal(a.syncedElsewhere(DEMO), true);
+  assert.equal(a.syncedElsewhere(DEMO_SETTINGS), false);
 });
 
 test("an excluded field keeps its local value and never triggers a sync", () => {

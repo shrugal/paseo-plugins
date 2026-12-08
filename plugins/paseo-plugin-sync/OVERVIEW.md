@@ -55,7 +55,11 @@ stay as they are. Inbound hosts show their sync state and are renamed or removed
   Turned back on, the plugin takes the version the other hosts sync. If no other host syncs it, because
   it is off everywhere, this host's version is sent instead. A plugin that was uninstalled here while
   off is installed again either way.
-- Turn off a settings group to keep that plugin's settings different on this host.
+- Turn off **All settings** under a plugin to sync only the plugin itself: whether it is installed, its
+  version and whether it is on. Its settings stay as they are on this host, including settings it saves
+  later.
+- With **All settings** on, turn off a single settings group to keep only that one different on this
+  host. A plugin with one group shows its switch only while that group is off.
 - Pick single settings fields under **Add a field** to keep only those on this host, for example a local
   path. Choose the settings, then the field. They are listed under **Fields kept on this host**, as
   `plugin/settings.field`, where you can remove them again.
