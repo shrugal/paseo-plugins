@@ -24,7 +24,8 @@
     "index.server.ts",
     "client/",
     "server/",
-    "shared/"
+    "shared/",
+    "assets/icon.png"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
