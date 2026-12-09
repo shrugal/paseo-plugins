@@ -9,6 +9,7 @@ repository's, under the same MIT license.
 
 - A host dropdown at the top right of the Quick chats screen, with its tests and documentation (requires Paseo
   0.19.0). It is written in upstream's style, in one commit, so it can go back upstream as a pull request.
+- An icon in the style of this repository's other plugins, `images/icon.png`, rendered from `images/icon.svg`.
 
 Everything else, including the formatting, the tests (vitest) and `package.json`, is upstream's.
 

@@ -2,6 +2,7 @@
   "id": "quick-chat",
   "name": "Quick Chat",
   "description": "Chat with an agent without picking a project, switch hosts from the chat, and connect the chat to a project later.",
+  "icon": "images/icon.png",
   "requirements": {
     "paseo": ">=0.19.0"
   },
