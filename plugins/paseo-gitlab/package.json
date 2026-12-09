@@ -25,7 +25,7 @@
     "server/",
     "shared/",
     "bin/",
-    "icon.png"
+    "assets/icon.png"
   ],
   "bin": {
     "gitlab": "./bin/gitlab.js",

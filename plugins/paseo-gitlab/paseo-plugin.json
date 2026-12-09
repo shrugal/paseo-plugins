@@ -2,7 +2,7 @@
   "id": "gitlab",
   "name": "GitLab",
   "description": "A mini GitLab in Paseo: to-dos, issues, merge request review, pipelines, the repository and issue boards.",
-  "icon": "icon.png",
+  "icon": "assets/icon.png",
   "requirements": {
     "paseo": ">=0.9.0"
   }

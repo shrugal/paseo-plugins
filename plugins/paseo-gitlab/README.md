@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon.png" width="320" alt="Paseo GitLab">
+  <img src="assets/icon.png" width="128" alt="Paseo GitLab">
 </p>
 
 # GitLab for Paseo
