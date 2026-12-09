@@ -21,8 +21,14 @@ export const completion = z.object({ label: z.string().max(8000), insertText: z.
 export type Completion = z.output<typeof completion>;
 export const inspection = z.object({ completions: z.array(completion).max(500).optional(), diagnostics: z.array(diagnostic).max(1000), hover: z.array(tooltipBlock).max(128).nullable().optional(), signature: signature.nullable().optional() });
 export type Inspection = z.output<typeof inspection>;
-export const inspect = defineRpc({ name: 'editor.inspect', input: file.extend({ kind: z.enum(['diagnostics', 'hover', 'signature', 'completion']).default('diagnostics'), editorId: z.string().min(1).max(100), position: point, buffers: z.array(buffer).min(1).max(30) }), output: inspection });
-export const lookup = defineRpc({ name: 'editor.lookup', input: file.extend({ editorId: z.string().min(1).max(100), kind: z.enum(['definition', 'references']), position: point, buffers: z.array(buffer).min(1).max(30) }), output: z.object({ targets: z.array(target), omitted: z.number().int().min(0) }) });
+// Paseo's diff viewer shows files as Git sees them. `disk` names files to read from disk where no buffer supplies them,
+// and `shown` holds the active file's lines as the diff shows them: a position must be on a line that still matches the
+// file, and diagnostics are kept only on matching lines.
+export const shownLine = z.object({ line: z.number().int().min(0), text: z.string().max(100_000) });
+export type ShownLine = z.output<typeof shownLine>;
+const fromDiff = { disk: z.array(path).max(30).optional(), shown: z.array(shownLine).max(5000).optional() };
+export const inspect = defineRpc({ name: 'editor.inspect', input: file.extend({ kind: z.enum(['diagnostics', 'hover', 'signature', 'completion']).default('diagnostics'), editorId: z.string().min(1).max(100), position: point, buffers: z.array(buffer).max(30), ...fromDiff }), output: inspection });
+export const lookup = defineRpc({ name: 'editor.lookup', input: file.extend({ editorId: z.string().min(1).max(100), kind: z.enum(['definition', 'references']), position: point, buffers: z.array(buffer).max(30), ...fromDiff }), output: z.object({ targets: z.array(target), omitted: z.number().int().min(0) }) });
 export const restart = defineRpc({ name: 'editor.restart', input: workspace, output: z.object({}) });
 export const release = defineRpc({ name: 'editor.release', input: workspace.extend({ editorId: z.string().min(1).max(100) }), output: z.object({}) });
 export const rename = defineRpc({ name: 'editor.rename', input: file.extend({ editorId: z.string().min(1).max(100), position: point, buffers: z.array(buffer).min(1).max(30), newName: z.string().min(1).max(8000).optional() }), output: z.object({ placeholder: z.string().optional(), files: z.array(z.object({ path, text: z.string(), edits: z.array(z.object({ range, newText: z.string() })) })).max(30) }) });
@@ -31,11 +37,11 @@ export type RenameResult = RpcOutput<typeof rename>;
 const symbolKind = z.number().int().min(1).max(26);
 export const outlineSymbol = z.object({ name: z.string().max(1000), detail: z.string().max(1000).optional(), kind: symbolKind, depth: z.number().int().min(0).max(31), range, selection: range });
 export type OutlineSymbol = z.output<typeof outlineSymbol>;
-export const symbols = defineRpc({ name: 'editor.symbols', input: file.extend({ editorId: z.string().min(1).max(100), buffers: z.array(buffer).min(1).max(30) }), output: z.object({ symbols: z.array(outlineSymbol).max(5000), omitted: z.number().int().min(0), note: z.string().max(2000).optional() }) });
+export const symbols = defineRpc({ name: 'editor.symbols', input: file.extend({ editorId: z.string().min(1).max(100), buffers: z.array(buffer).min(1).max(30), disk: fromDiff.disk }), output: z.object({ symbols: z.array(outlineSymbol).max(5000), omitted: z.number().int().min(0), note: z.string().max(2000).optional() }) });
 export type SymbolsResult = RpcOutput<typeof symbols>;
 export const symbolMatch = z.object({ name: z.string().max(1000), kind: symbolKind, container: z.string().max(1000).optional(), path: z.string(), range });
 export type SymbolMatch = z.output<typeof symbolMatch>;
-export const workspaceSymbols = defineRpc({ name: 'editor.workspace-symbols', input: workspace.extend({ editorId: z.string().min(1).max(100), query: z.string().min(1).max(500), buffers: z.array(buffer).max(30) }), output: z.object({ matches: z.array(symbolMatch).max(200), omitted: z.number().int().min(0), notes: z.array(z.string().max(2000)).max(32) }) });
+export const workspaceSymbols = defineRpc({ name: 'editor.workspace-symbols', input: workspace.extend({ editorId: z.string().min(1).max(100), query: z.string().min(1).max(500), buffers: z.array(buffer).max(30), disk: fromDiff.disk }), output: z.object({ matches: z.array(symbolMatch).max(200), omitted: z.number().int().min(0), notes: z.array(z.string().max(2000)).max(32) }) });
 export type WorkspaceSymbolsResult = RpcOutput<typeof workspaceSymbols>;
 // Whether the workspace has .paseo/lsp.json or .paseo/lsp.local.json, and without either the default servers that
 // would apply there. Creating the local file turns the chosen ones on and every other one off.

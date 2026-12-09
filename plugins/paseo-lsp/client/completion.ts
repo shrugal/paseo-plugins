@@ -33,7 +33,7 @@ export class Completions {
   private installed = new Map<EditorView, { reconfigure(extension: unknown): unknown }>();
   private stopped = false;
   private failed = false;
-  constructor(private hostId: string, private editorId: string, private getApi: () => EditorApi, private used: (workspace: string) => void, private notify: (message: string, error?: boolean) => void) {}
+  constructor(private hostId: string, private editorId: string, private getApi: () => EditorApi, private used: (workspace: string) => void, private notify: (message: string, error?: boolean) => void, private disk: (workspace: string) => string[] | undefined = () => undefined) {}
   update(bindings: Binding[]) {
     const views = new Set(bindings.map(item => item.view));
     for (const [view, compartment] of this.installed) if (!views.has(view)) {
@@ -59,7 +59,7 @@ export class Completions {
     const doc = binding.view.state.doc, head = context.pos, siblings = nativeEditors(this.hostId, binding.pane.workspaceId), docs = siblings.map(item => item.view.state.doc);
     try {
       const line = doc.lineAt(head); this.used(binding.pane.workspaceId);
-      const response = await this.getApi().inspect({ kind: 'completion', workspaceId: binding.pane.workspaceId, editorId: this.editorId, path: binding.path, buffers: editorBuffers(binding, siblings), position: { line: line.number - 1, character: head - line.from } });
+      const response = await this.getApi().inspect({ kind: 'completion', workspaceId: binding.pane.workspaceId, editorId: this.editorId, path: binding.path, buffers: editorBuffers(binding, siblings), position: { line: line.number - 1, character: head - line.from }, disk: this.disk(binding.pane.workspaceId) });
       if (this.stopped || context.aborted || binding.view.state.doc !== doc || siblings.some((item, index) => item.view.state.doc !== docs[index]) || !response.completions?.length) return null;
       const from = context.matchBefore(/[\w$]+/)?.from ?? head;
       return { from, filter: false, options: response.completions.map(item => ({ label: item.label, detail: item.detail, apply: (view: EditorView) => {

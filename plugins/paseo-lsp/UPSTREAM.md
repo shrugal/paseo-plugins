@@ -21,6 +21,9 @@ These are written in upstream's style, one commit each, so they can go back upst
 - Hover and signature documentation is rendered as Markdown. This adds the `mdast-util-from-markdown` dependency.
 - Tooltip code uses the editor's own parsers and highlight style, found through the same bundle lookup as completion.
 - Ctrl/Cmd+hover underlines a symbol whose definition resolves.
+- Navigation, hover, the Ctrl/Cmd underline and diagnostics in Paseo's diff viewer, which read the canvas diff's
+  layout from its component's React state. For it, `editor.lookup`, `editor.inspect` and the symbol requests take
+  `disk`, and lookups and inspections take `shown`.
 - The server lists a file's symbols and searches workspace symbols across every server configured for the workspace.
 
 These stay in this copy:

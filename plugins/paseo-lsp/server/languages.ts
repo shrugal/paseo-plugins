@@ -1,10 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timers';
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, ResponseError, ErrorCodes } from 'vscode-jsonrpc/node';
 import { z } from 'zod';
-import { buffer, point, range, type Target, positionOffset, diagnostic, type Inspection, type RenameResult, type SymbolsResult, type WorkspaceSymbolsResult } from '../shared/contracts.ts';
+import { buffer, point, range, type Target, positionOffset, diagnostic, type Inspection, type RenameResult, type ShownLine, type SymbolsResult, type WorkspaceSymbolsResult } from '../shared/contracts.ts';
 import { hasWorkspaceConfig, readConfig, selectServer, CONFIG_FILE, LOCAL_FILE, type Profile, type ScopedServer } from './config.ts';
 import { extname } from 'node:path';
 import { hoverContent, signatureInfo } from './details.ts';
@@ -23,6 +23,12 @@ export function completionItems(value: unknown) {
     if (!item.success || item.data.insertTextFormat === 2 || item.data.additionalTextEdits?.length || item.data.command) return [];
     return [{ label: item.data.label, insertText: item.data.textEdit?.newText ?? item.data.insertText ?? item.data.label, range: item.data.textEdit?.range, detail: item.data.detail }];
   }).slice(0, 500);
+}
+export type DiffView = { disk?: string[]; shown?: ShownLine[] };
+// The line numbers whose text in the diff is still the text of the file.
+export function matchingLines(text: string, shown: ShownLine[]) {
+  const lines = text.split('\n');
+  return new Set(shown.filter(item => lines[item.line]?.replace(/\r$/, '') === item.text.replace(/\r$/, '')).map(item => item.line));
 }
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 // Settings may nest sections ({ "python": { "analysis": {} } }) or use VS Code's dotted keys ("python.analysis.x"); both merge into one tree.
@@ -271,21 +277,21 @@ export class Languages {
   private sweep = setInterval(() => {
     for (const [key, session] of this.sessions) if (Date.now() - session.lastUsed > 5 * 60_000) { this.sessions.delete(key); void session.dispose().catch(console.error); }
   }, 30_000);
-  async lookup(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references', timeoutMs = 30_000) {
-    return await this.request(root, editorId, path, buffers, position, kind, timeoutMs) as { targets: Target[]; omitted: number };
+  async lookup(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references', timeoutMs = 30_000, diff: DiffView = {}) {
+    return await this.request(root, editorId, path, buffers, position, kind, timeoutMs, undefined, diff) as { targets: Target[]; omitted: number };
   }
-  async inspect(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'diagnostics' | 'hover' | 'signature' | 'completion' = 'diagnostics') {
-    return await this.request(root, editorId, path, buffers, position, kind, 30_000) as Inspection;
+  async inspect(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'diagnostics' | 'hover' | 'signature' | 'completion' = 'diagnostics', diff: DiffView = {}) {
+    return await this.request(root, editorId, path, buffers, position, kind, 30_000, undefined, diff) as Inspection;
   }
   async rename(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, newName?: string) {
     return await this.request(root, editorId, path, buffers, position, 'rename', 30_000, newName) as RenameResult;
   }
-  async symbols(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[]) {
-    return await this.request(root, editorId, path, buffers, { line: 0, character: 0 }, 'symbols', 30_000) as SymbolsResult;
+  async symbols(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], disk?: string[]) {
+    return await this.request(root, editorId, path, buffers, { line: 0, character: 0 }, 'symbols', 30_000, undefined, { disk }) as SymbolsResult;
   }
   // Every server configured for the workspace searches at once, including servers that no open file has started.
   // A server that takes longer than `wait` is left to finish in the background and reported in a note.
-  async workspaceSymbols(root: string, editorId: string, query: string, buffers: z.output<typeof buffer>[], wait = 10_000): Promise<WorkspaceSymbolsResult> {
+  async workspaceSymbols(root: string, editorId: string, query: string, buffers: z.output<typeof buffer>[], wait = 10_000, disk: string[] = []): Promise<WorkspaceSymbolsResult> {
     if (this.stopped) throw new Error('Editor plugin stopped.');
     root = await realpath(root);
     if (!(await hasWorkspaceConfig(root))) return { matches: [], omitted: 0, notes: [`Workspace search starts every server it uses, so it needs ${CONFIG_FILE} or ${LOCAL_FILE} to choose them.`] };
@@ -294,9 +300,9 @@ export class Languages {
     catch (error) { await this.reconcile(root, []); throw error; }
     await this.reconcile(root, servers);
     const groups = [];
-    for (const config of servers) groups.push({ config, files: await this.files(root, servers, config, buffers) });
+    for (const config of servers) groups.push({ config, files: await this.files(root, servers, config, buffers, disk) });
     if (this.stopped) throw new Error('Editor plugin stopped.');
-    if (this.configs.get(root) !== JSON.stringify(servers)) return this.workspaceSymbols(root, editorId, query, buffers, wait);
+    if (this.configs.get(root) !== JSON.stringify(servers)) return this.workspaceSymbols(root, editorId, query, buffers, wait, disk);
     const answers = await Promise.all(groups.map(async ({ config, files }) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -316,17 +322,32 @@ export class Languages {
     const matches = rankMatches(answers.flatMap(answer => answer.matches), query);
     return { matches: matches.slice(0, MAX_MATCHES), omitted: answers.reduce((sum, answer) => sum + answer.omitted, 0) + Math.max(0, matches.length - MAX_MATCHES), notes: answers.flatMap(answer => answer.note ? [answer.note] : []).slice(0, 32) };
   }
-  private async files(root: string, servers: ScopedServer[], config: ScopedServer, buffers: z.output<typeof buffer>[]) {
+  // Files a diff shows are read from disk where no buffer supplies them; one that cannot be read is left out, unless it
+  // is the active file.
+  private async files(root: string, servers: ScopedServer[], config: ScopedServer, buffers: z.output<typeof buffer>[], disk: string[] = [], active?: string) {
     let total = 0;
-    const files = [];
+    const files: { absolute: string; path: string; text: string; languageId: string }[] = [];
+    const add = (resolved: { absolute: string; path: string }, text: string) => {
+      total += Buffer.byteLength(checkedText(text));
+      if (total > 8 * 1024 * 1024) throw new Error('Open buffers exceed the 8 MiB navigation limit. Close some files.');
+      const languageId = config.languages[extname(resolved.path).slice(1).toLowerCase()];
+      files.push({ ...resolved, text, languageId });
+    };
     for (const buffer of buffers) {
       if (!(extname(buffer.path).slice(1).toLowerCase() in config.languages)) continue;
       const resolved = await contained(root, buffer.path);
       if (selectServer(servers, resolved.path) !== config) continue;
-      total += Buffer.byteLength(checkedText(buffer.text));
-      if (total > 8 * 1024 * 1024) throw new Error('Open buffers exceed the 8 MiB navigation limit. Close some files.');
-      const languageId = config.languages[extname(resolved.path).slice(1).toLowerCase()];
-      files.push({ ...resolved, text: buffer.text, languageId });
+      add(resolved, buffer.text);
+    }
+    for (const path of disk) {
+      if (!(extname(path).slice(1).toLowerCase() in config.languages)) continue;
+      try {
+        const resolved = await contained(root, path);
+        if (selectServer(servers, resolved.path) !== config || files.some(file => file.absolute === resolved.absolute)) continue;
+        add(resolved, await readFile(resolved.absolute, 'utf8'));
+      } catch (error) {
+        if (active !== undefined && (await contained(root, path).catch(() => undefined))?.absolute === active) throw error;
+      }
     }
     return files;
   }
@@ -339,7 +360,7 @@ export class Languages {
     }
     return { key, session };
   }
-  private async request(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename' | 'symbols', timeoutMs: number, newName?: string): Promise<{ targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult> {
+  private async request(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename' | 'symbols', timeoutMs: number, newName?: string, diff: DiffView = {}): Promise<{ targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult> {
     if (this.stopped) throw new Error('Editor plugin stopped.');
     root = await realpath(root);
     let servers: ScopedServer[];
@@ -349,15 +370,20 @@ export class Languages {
     const file = await contained(root, path);
     const config = selectServer(servers, file.path);
     if (!config) throw new Error(`No LSP covers "${file.path}". Configure it in ${CONFIG_FILE} or ${LOCAL_FILE}, or in the plugin's default servers for workspaces without ${CONFIG_FILE}.`);
-    const files = await this.files(root, servers, config, buffers);
+    const files = await this.files(root, servers, config, buffers, diff.disk, file.absolute);
     const active = files.find(item => item.absolute === file.absolute);
     if (!active) throw new Error('Active editor buffer was not supplied for this language server.');
     positionOffset(active.text, position);
+    const shown = diff.shown && matchingLines(active.text, diff.shown);
+    if (shown && kind !== 'diagnostics' && !shown.has(position.line)) throw new Error('This line of the diff differs from the file. Save the file or wait for the diff to refresh.');
     if (this.stopped) throw new Error('Editor plugin stopped.');
     // Another lookup can reload config while buffer paths are being resolved.
-    if (this.configs.get(root) !== JSON.stringify(servers)) return this.request(root, editorId, path, buffers, position, kind, timeoutMs, newName);
+    if (this.configs.get(root) !== JSON.stringify(servers)) return this.request(root, editorId, path, buffers, position, kind, timeoutMs, newName, diff);
     const { key, session } = this.session(root, editorId, config);
-    try { return await session.query(files, file.absolute, position, kind, timeoutMs, newName) as { targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult; }
+    try {
+      const result = await session.query(files, file.absolute, position, kind, timeoutMs, newName) as { targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult;
+      return shown && 'diagnostics' in result ? { ...result, diagnostics: result.diagnostics.filter(item => shown.has(item.range.start.line)) } : result;
+    }
     catch (error) { if (this.sessions.get(key) === session) this.sessions.delete(key); throw error; }
   }
   private async reconcile(root: string, servers: ScopedServer[]) {

@@ -15,30 +15,30 @@ export default function contribute(server: PluginServerContext) {
     return state.values.servers;
   };
   const languages = new Languages(defaults);
-  server.handle(lookup, async ({ workspaceId, editorId, path, kind, position, buffers }, { paseo }) => {
+  server.handle(lookup, async ({ workspaceId, editorId, path, kind, position, buffers, disk, shown }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
     if (!workspace) throw new Error('Workspace is unavailable.');
-    return languages.lookup(workspace.workspaceDirectory, editorId, path, buffers, position, kind);
+    return languages.lookup(workspace.workspaceDirectory, editorId, path, buffers, position, kind, undefined, { disk, shown });
   });
-  server.handle(inspect, async ({ workspaceId, editorId, path, buffers, position, kind }, { paseo }) => {
+  server.handle(inspect, async ({ workspaceId, editorId, path, buffers, position, kind, disk, shown }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
     if (!workspace) throw new Error('Workspace is unavailable.');
-    return languages.inspect(workspace.workspaceDirectory, editorId, path, buffers, position, kind);
+    return languages.inspect(workspace.workspaceDirectory, editorId, path, buffers, position, kind, { disk, shown });
   });
   server.handle(rename, async ({ workspaceId, editorId, path, buffers, position, newName }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
     if (!workspace) throw new Error('Workspace is unavailable.');
     return languages.rename(workspace.workspaceDirectory, editorId, path, buffers, position, newName);
   });
-  server.handle(symbols, async ({ workspaceId, editorId, path, buffers }, { paseo }) => {
+  server.handle(symbols, async ({ workspaceId, editorId, path, buffers, disk }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
     if (!workspace) throw new Error('Workspace is unavailable.');
-    return languages.symbols(workspace.workspaceDirectory, editorId, path, buffers);
+    return languages.symbols(workspace.workspaceDirectory, editorId, path, buffers, disk);
   });
-  server.handle(workspaceSymbols, async ({ workspaceId, editorId, query, buffers }, { paseo }) => {
+  server.handle(workspaceSymbols, async ({ workspaceId, editorId, query, buffers, disk }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
     if (!workspace) throw new Error('Workspace is unavailable.');
-    return languages.workspaceSymbols(workspace.workspaceDirectory, editorId, query, buffers);
+    return languages.workspaceSymbols(workspace.workspaceDirectory, editorId, query, buffers, undefined, disk);
   });
   // Open until the client releases it; resolving the handler would close the subscription.
   server.handle(workspaceLoading, async ({ workspaceId, editorId }, { paseo, push, signal }) => {

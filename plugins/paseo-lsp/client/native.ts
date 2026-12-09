@@ -7,8 +7,10 @@ import { nameRange, type SymbolTarget } from './symbol-match.ts';
 import { setRenamePreview } from './rename-preview.ts';
 import type { EditorApi, Target } from '../shared/contracts.ts';
 import { setResults, clearResults, getHistory, setHistory, appendHistory } from './results.ts';
+import { surfaceAt, workspaceBuffers } from './diff.ts';
+import { diffPoint, wordAt, type DiffPoint } from './diff-layout.ts';
 
-type Pane = {
+export type Pane = {
   serverId: string; workspaceId: string; target: { kind: string; path?: string };
   openFileInWorkspace(input: { location: { path: string; lineStart: number; lineEnd: number }; disposition: 'main' }): void;
 };
@@ -56,8 +58,11 @@ export class NativeNavigation {
   private busy = false;
   private pending = new Set<() => void>();
   private sidePress?: number;
+  // The diff has no caret, so F12 there looks up the last character clicked in it.
+  private diffClicks = new WeakMap<HTMLElement, DiffPoint>();
   constructor(private api: EditorApi, readonly hostId: string, private openResults: (workspaceId: string) => void, public notify: (message: string, error?: boolean) => void, private openDiff: (workspaceId: string) => void = () => {}) {
     document.addEventListener('keydown', this.key, true);
+    document.addEventListener('pointerdown', this.diffPointer, true);
     document.addEventListener('mousedown', this.mouse, true);
     document.addEventListener('mouseup', this.mouseUp, true);
   }
@@ -67,8 +72,8 @@ export class NativeNavigation {
     const element = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-testid="file-source-editor"]') : null;
     return element ? nativeEditors(this.hostId).find(binding => binding.element === element) : undefined;
   }
-  private travelBy(binding: Binding, step: number) {
-    const history = getHistory(this.hostId, binding.pane.workspaceId);
+  private travelBy(workspaceId: string, step: number) {
+    const history = getHistory(this.hostId, workspaceId);
     const index = (history?.index ?? -1) + step;
     if (!history || index < 0 || index >= history.targets.length) return false;
     history.open(index); return true;
@@ -77,7 +82,8 @@ export class NativeNavigation {
     const step = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ['ArrowLeft', 'ArrowRight'].includes(event.key) ? (event.key === 'ArrowLeft' ? -1 : 1)
       : mac && event.ctrlKey && !event.altKey && !event.metaKey && ['-', '_'].includes(event.key) ? (event.shiftKey ? 1 : -1) : 0;
     if (step) {
-      const binding = this.binding(event); if (!binding || !this.travelBy(binding, step)) return;
+      const workspaceId = this.binding(event)?.pane.workspaceId ?? surfaceAt(this.hostId, event.target)?.pane.workspaceId;
+      if (!workspaceId || !this.travelBy(workspaceId, step)) return;
       event.preventDefault(); event.stopImmediatePropagation(); return;
     }
     if (event.key === 'F2' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -85,13 +91,28 @@ export class NativeNavigation {
       event.preventDefault(); event.stopImmediatePropagation(); void this.rename(binding); return;
     }
     if (event.key !== 'F12' || event.altKey || event.ctrlKey || event.metaKey) return;
-    const binding = this.binding(event); if (!binding) return;
-    event.preventDefault(); event.stopImmediatePropagation(); void this.navigate(binding, event.shiftKey ? 'references' : 'definition');
+    const binding = this.binding(event);
+    const surface = binding ? undefined : surfaceAt(this.hostId, event.target), clicked = surface && this.diffClicks.get(surface.root);
+    if (!binding && !clicked) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    const kind = event.shiftKey ? 'references' : 'definition';
+    void (binding ? this.navigate(binding, kind) : this.navigateDiff({ ...clicked!, surface: surface! }, kind));
+  };
+  // Cmd/Ctrl-click in the diff looks up a definition; a plain click marks the character F12 looks up. Paseo starts its
+  // text selection on pointerdown, so this listens there.
+  private diffPointer = (event: PointerEvent) => {
+    if (event.button !== 0) return;
+    const surface = surfaceAt(this.hostId, event.target); if (!surface) return;
+    const point = diffPoint(surface, event.clientX, event.clientY);
+    if (!(event.metaKey || event.ctrlKey)) { if (point) this.diffClicks.set(surface.root, point); else this.diffClicks.delete(surface.root); return; }
+    if (!point?.over) return;
+    event.preventDefault(); event.stopImmediatePropagation(); void this.navigateDiff(point, 'definition');
   };
   private mouse = (event: MouseEvent) => {
     if (event.button === 3 || event.button === 4) {
-      const binding = this.binding(event); this.sidePress = binding ? event.button : undefined; if (!binding) return;
-      event.preventDefault(); event.stopImmediatePropagation(); this.travelBy(binding, event.button === 3 ? -1 : 1); return;
+      const workspaceId = this.binding(event)?.pane.workspaceId ?? surfaceAt(this.hostId, event.target)?.pane.workspaceId;
+      this.sidePress = workspaceId ? event.button : undefined; if (!workspaceId) return;
+      event.preventDefault(); event.stopImmediatePropagation(); this.travelBy(workspaceId, event.button === 3 ? -1 : 1); return;
     }
     if (event.button !== 0 || !(event.metaKey || event.ctrlKey)) return;
     const binding = this.binding(event); if (!binding) return;
@@ -101,19 +122,19 @@ export class NativeNavigation {
   };
   // Browsers navigate their own history on the side buttons' mouseup unless it is cancelled.
   private mouseUp = (event: MouseEvent) => { if (event.button === this.sidePress) { this.sidePress = undefined; event.preventDefault(); } };
-  private async destination(source: Binding, target: SymbolTarget) {
+  private async destination(pane: Pane, target: SymbolTarget) {
     if (this.stopped) return;
     const found = new Promise<Binding>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout>;
       const stop = () => { observer.disconnect(); clearTimeout(timer); this.pending.delete(cancel); };
       const cancel = () => { stop(); reject(new Error('Native navigation stopped.')); };
       const check = () => {
-        const binding = nativeEditors(this.hostId, source.pane.workspaceId).find(binding => binding.path === target.path && binding.element.getClientRects().length > 0 && getComputedStyle(binding.element).visibility !== 'hidden');
+        const binding = nativeEditors(this.hostId, pane.workspaceId).find(binding => binding.path === target.path && binding.element.getClientRects().length > 0 && getComputedStyle(binding.element).visibility !== 'hidden');
         if (binding) { stop(); resolve(binding); }
       };
       const observer = new MutationObserver(check); observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'data-state'] });
       this.pending.add(cancel); timer = setTimeout(() => { stop(); reject(new Error('Paseo did not expose the destination editor. Native adapter may need updating.')); }, 5000);
-      source.pane.openFileInWorkspace({ location: { path: target.path, lineStart: target.range.start.line + 1, lineEnd: target.range.end.line + 1 }, disposition: 'main' });
+      pane.openFileInWorkspace({ location: { path: target.path, lineStart: target.range.start.line + 1, lineEnd: target.range.end.line + 1 }, disposition: 'main' });
       // React commits/effects run before the next task, including an already mounted destination.
       setTimeout(check, 0);
     });
@@ -128,20 +149,20 @@ export class NativeNavigation {
     binding.view.dispatch({ selection: { anchor, head }, scrollIntoView: true }); binding.view.focus();
     return binding;
   }
-  private async openTarget(source: Binding, target: Target) {
+  private async openTarget(pane: Pane, origin: () => Target, target: Target) {
     if (this.stopped || this.busy) return;
     this.busy = true;
     try {
-      const current = nativeEditors(this.hostId, source.pane.workspaceId).find(binding => binding.view.hasFocus)
-        ?? nativeEditors(this.hostId, source.pane.workspaceId).find(binding => binding.element.getClientRects().length > 0) ?? source;
-      await this.jump(current, target);
+      const current = nativeEditors(this.hostId, pane.workspaceId).find(binding => binding.view.hasFocus)
+        ?? nativeEditors(this.hostId, pane.workspaceId).find(binding => binding.element.getClientRects().length > 0);
+      await (current ? this.jump(current.pane, target, this.location(current)) : this.jump(pane, target, origin()));
     } finally { this.busy = false; }
   }
   // A symbol picked in the outline or the symbol dialog opens like a definition and joins the jump history.
   async reveal(source: Binding, target: SymbolTarget) {
     if (this.stopped || this.busy) return;
     this.busy = true;
-    try { await this.jump(source, target); }
+    try { await this.jump(source.pane, target, this.location(source)); }
     catch (error) { if (!this.stopped) this.notify(error instanceof Error ? error.message : String(error), true); }
     finally { this.busy = false; }
   }
@@ -156,7 +177,7 @@ export class NativeNavigation {
       try { target = await picker.result; } finally { this.pending.delete(picker.cancel); }
       if (!target || this.stopped) return;
       const from = source?.element.isConnected ? source : nativeEditors(this.hostId, workspaceId).find(binding => binding.element.getClientRects().length > 0);
-      if (from) await this.jump(from, target); else openFile?.(target);
+      if (from) await this.jump(from.pane, target, this.location(from)); else openFile?.(target);
     } catch (error) { if (!this.stopped) this.notify(error instanceof Error ? error.message : String(error), true); }
     finally { this.busy = false; }
   }
@@ -165,24 +186,24 @@ export class NativeNavigation {
     const selection = binding.view.state.selection.main;
     return { path: binding.path, range: { start: point(selection.anchor), end: point(selection.head) } };
   }
-  private async jump(source: Binding, target: SymbolTarget) {
+  // `origin` is where the jump starts, which history returns to; from the diff it is the file and line clicked there.
+  private async jump(pane: Pane, target: SymbolTarget, origin: Target) {
     if (this.stopped) return;
-    const origin = this.location(source);
-    await this.destination(source, target);
+    await this.destination(pane, target);
     if (this.stopped) return;
-    const workspaceId = source.pane.workspaceId;
+    const workspaceId = pane.workspaceId;
     setHistory(this.hostId, workspaceId, appendHistory(getHistory(this.hostId, workspaceId), origin, target,
-      index => { void this.travel(source, index); }));
+      index => { void this.travel(pane, index); }));
   }
-  private async travel(source: Binding, index: number) {
-    const workspaceId = source.pane.workspaceId, history = getHistory(this.hostId, workspaceId);
+  private async travel(pane: Pane, index: number) {
+    const workspaceId = pane.workspaceId, history = getHistory(this.hostId, workspaceId);
     if (this.stopped || this.busy || !history || index < 0 || index >= history.targets.length || index === history.index) return;
     this.busy = true;
     try {
-      const current = nativeEditors(this.hostId, workspaceId).find(binding => binding.view.hasFocus) ?? source;
+      const current = nativeEditors(this.hostId, workspaceId).find(binding => binding.view.hasFocus);
       const targets = [...history.targets];
-      if (current.view.hasFocus) targets[history.index] = this.location(current);
-      await this.destination(current, targets[index]);
+      if (current) targets[history.index] = this.location(current);
+      await this.destination(current?.pane ?? pane, targets[index]);
       if (!this.stopped) setHistory(this.hostId, workspaceId, { ...history, targets, index });
     } catch (error) { if (!this.stopped) this.notify(String(error), true); }
     finally { this.busy = false; }
@@ -209,7 +230,7 @@ export class NativeNavigation {
       const plan = await request(newName); unchanged();
       if (!plan.files.length) { this.notify('No rename changes.'); return; }
       for (const file of plan.files) {
-        const binding = await this.destination(source, { path: file.path, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } });
+        const binding = await this.destination(source.pane, { path: file.path, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } });
         unchanged();
         if (!binding || binding.view.state.sliceDoc() !== file.text) throw new Error('A rename target changed. Retry rename.');
       }
@@ -240,38 +261,56 @@ export class NativeNavigation {
     finally { this.busy = false; }
   }
   async navigate(source: Binding, kind: 'definition' | 'references') {
-    if (this.stopped || this.busy) return;
-    this.busy = true; const request = ++this.request;
     const state = source.view.state;
     const head = state.selection.main.head, line = state.doc.lineAt(head);
     const word = state.wordAt(head);
-    const symbol = word ? state.sliceDoc(word.from, word.to) : '';
+    await this.find({
+      pane: source.pane, path: source.path, position: { line: line.number - 1, character: head - line.from }, symbol: word ? state.sliceDoc(word.from, word.to) : '',
+      input: () => ({ buffers: editorBuffers(source) }), origin: () => this.location(source),
+      unchanged: () => source.element.isConnected && source.view.state.doc === state.doc && source.view.state.selection.main.head === head,
+    }, kind);
+  }
+  // The diff shows the file as Git sees it; the server reads it from disk unless an editor has it open, and refuses a
+  // line that no longer matches.
+  async navigateDiff(point: DiffPoint, kind: 'definition' | 'references') {
+    const { pane } = point.surface, position = { line: point.line, character: point.character };
+    const word = wordAt(point.cell.content, point.character);
+    await this.find({
+      pane, path: point.path, position, symbol: word ? point.cell.content.slice(word.from, word.to) : '',
+      input: () => ({ buffers: workspaceBuffers(this.hostId, pane.workspaceId), disk: [point.path], shown: [{ line: point.line, text: point.cell.content }] }),
+      origin: () => ({ path: point.path, range: { start: position, end: position } }), unchanged: () => true,
+    }, kind);
+  }
+  private async find(source: { pane: Pane; path: string; position: Target['range']['start']; symbol: string; input(): Pick<Parameters<EditorApi['lookup']>[0], 'buffers' | 'disk' | 'shown'>; origin(): Target; unchanged(): boolean }, kind: 'definition' | 'references') {
+    if (this.stopped || this.busy) return;
+    this.busy = true; const request = ++this.request;
+    const { pane, path, position, symbol } = source;
     const publish = (status: string, targets: Target[] = []) => {
       if (this.stopped || request !== this.request) return;
-      setResults(this.hostId, source.pane.workspaceId, {
+      setResults(this.hostId, pane.workspaceId, {
         title: `${kind === 'definition' ? 'Definitions' : 'References'}${symbol ? ` for “${symbol}”` : ''}`,
-        source: `${source.path}:${line.number}:${head - line.from + 1}`,
+        source: `${path}:${position.line + 1}:${position.character + 1}`,
         status, targets,
-        open: target => { void this.openTarget(source, target).catch(error => { publish(String(error)); this.notify(String(error), true); }); },
+        open: target => { void this.openTarget(pane, source.origin, target).catch(error => { publish(String(error)); this.notify(String(error), true); }); },
       });
     };
     try {
       publish(`Finding ${kind === 'definition' ? 'definition' : 'references'}…`);
-      const buffers = editorBuffers(source);
-      this.sessions.add(source.pane.workspaceId);
-      const response = await this.api.lookup({ workspaceId: source.pane.workspaceId, editorId: this.editorId, path: source.path, buffers, position: { line: line.number - 1, character: head - line.from }, kind });
+      const input = source.input();
+      this.sessions.add(pane.workspaceId);
+      const response = await this.api.lookup({ workspaceId: pane.workspaceId, editorId: this.editorId, path, position, kind, ...input });
       if (this.stopped || request !== this.request) return;
-      if (!source.element.isConnected || source.view.state.doc !== state.doc || source.view.state.selection.main.head !== head) { throw new Error('Editor changed during lookup; rerun navigation.'); }
+      if (!source.unchanged()) { throw new Error('Editor changed during lookup; rerun navigation.'); }
       publish(`${response.targets.length} ${kind === 'definition' ? 'definition' : 'reference'} result(s).${response.omitted ? ` ${response.omitted} external, unavailable or excess targets omitted.` : ''}`, response.targets);
-      if (response.targets.length === 1) await this.jump(source, response.targets[0]);
-      else if (response.targets.length > 1) this.openResults(source.pane.workspaceId);
+      if (response.targets.length === 1) await this.jump(pane, response.targets[0], source.origin());
+      else if (response.targets.length > 1) this.openResults(pane.workspaceId);
       else this.notify(`No ${kind === 'definition' ? 'definition' : 'references'} found.${response.omitted ? ` ${response.omitted} targets outside the workspace or unavailable.` : ''}`);
     } catch (error) { if (!this.stopped && request === this.request) { const message = error instanceof Error ? error.message : String(error); publish(message); this.notify(message, true); } }
     finally { this.busy = false; }
   }
   async dispose() {
     this.stopped = true; this.request++; for (const cancel of [...this.pending]) cancel();
-    document.removeEventListener('keydown', this.key, true); document.removeEventListener('mousedown', this.mouse, true); document.removeEventListener('mouseup', this.mouseUp, true);
+    document.removeEventListener('keydown', this.key, true); document.removeEventListener('pointerdown', this.diffPointer, true); document.removeEventListener('mousedown', this.mouse, true); document.removeEventListener('mouseup', this.mouseUp, true);
     clearResults(this.hostId);
     await Promise.all([...this.sessions].map(workspaceId => this.api.release({ workspaceId, editorId: this.editorId }).catch(() => {})));
   }
