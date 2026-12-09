@@ -38,6 +38,7 @@ These stay in this copy:
 - A `.paseo/lsp.local.json` that turns servers of `.paseo/lsp.json` or the defaults on and off and merges options
   into them, by name or wildcard, for one checkout. Workspace search needs one of the two files, and its dialog
   creates the local file from the ticked default servers and adds it to `.gitignore`.
+- An icon in the style of this repository's other plugins, `assets/icon.png`, rendered from `assets/icon.svg`.
 
 Everything else, including the formatting and `tsconfig.json`, is upstream's. The plugin's own
 `package-lock.json` is kept in step with `package.json`, because installs from Git run `npm ci` in the plugin
