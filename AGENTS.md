@@ -53,7 +53,9 @@ apply cleanly and changes can go back upstream as pull requests.
 ## Adding a package
 
 1. Create `plugins/paseo-<name>` with a `package.json` copied from a sibling.
-2. For a plugin, add `paseo-plugin.json`, `OVERVIEW.md`, and a `tsconfig.json` that extends the base.
+2. For a plugin, add `paseo-plugin.json`, `OVERVIEW.md`, and a `tsconfig.json` that extends the base. Give it an
+   icon like its siblings': a 512 px `assets/icon.png` rendered from `assets/icon.svg` (the same tile, its own
+   gradient and white glyph), named in the manifest's `icon` and in `package.json` `files`.
 3. Add the package to the table in the root `README.md`.
 4. Run `npm install` and `npm run check`.
 
