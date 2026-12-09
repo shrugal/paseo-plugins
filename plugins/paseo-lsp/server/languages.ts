@@ -375,7 +375,7 @@ export class Languages {
     if (!active) throw new Error('Active editor buffer was not supplied for this language server.');
     positionOffset(active.text, position);
     const shown = diff.shown && matchingLines(active.text, diff.shown);
-    if (shown && kind !== 'diagnostics' && !shown.has(position.line)) throw new Error('This line of the diff differs from the file. Save the file or wait for the diff to refresh.');
+    if (shown && kind !== 'diagnostics' && !shown.has(position.line)) throw new Error('This line of the diff differs from the file. Look the symbol up in the file instead, or save the file if this diff shows its uncommitted changes.');
     if (this.stopped) throw new Error('Editor plugin stopped.');
     // Another lookup can reload config while buffer paths are being resolved.
     if (this.configs.get(root) !== JSON.stringify(servers)) return this.request(root, editorId, path, buffers, position, kind, timeoutMs, newName, diff);
