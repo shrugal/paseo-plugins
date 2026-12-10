@@ -17,15 +17,15 @@ result opens the file in Paseo's own file tab at that line.
 
 ## Word search
 
-In a file or a diff, **Ctrl+D** (**Cmd+D** on macOS) searches for the word under the cursor, with
-match case and whole word on, and shows the results in the Search tab. Pressed again, it opens the
-next occurrence in Paseo's file tab and selects it; **Ctrl+Shift+D** goes to the previous one. Both
-wrap around at the end of the results. A selection on one line is searched as it is, and the file
-filters of the Search tab still apply.
+In a file or a diff, **Ctrl+D** (**Cmd+D** on macOS) searches the workspace for the word under the
+cursor, with match case and whole word on, and shows the results in the Search tab. Pressed again, it
+selects the next occurrence in the same file, and after the last one the first again; **Ctrl+Shift+D**
+goes the other way. In a file, the occurrences come from the editor, unsaved changes included. A
+selection on one line is searched as it is, and the file filters of the Search tab still apply.
 
-A diff has no cursor, so there the word is the one you clicked last. This works in Paseo's own diffs
-and in code that other plugins mark for the LSP plugin, such as the GitLab plugin's merge request
-diffs.
+A diff has no cursor, so there the word is the one you clicked last, and the next key opens the file
+at the next occurrence after it. This works in Paseo's own diffs and in code that other plugins mark
+for the LSP plugin, such as the GitLab plugin's merge request diffs.
 
 When an agent's message field has the focus, these keys keep starting dictation and voice mode, as in
 Paseo. Selecting a result in the Search tab also selects its match, so the keys go on from there.

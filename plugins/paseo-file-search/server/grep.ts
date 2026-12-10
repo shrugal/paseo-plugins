@@ -1,7 +1,8 @@
 import { execCommand, spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
 import { MAX_MATCHES, type FileMatches, type SearchOptions } from "../shared/contract";
 import { pathspecs } from "./globs";
-import { createMatcher, showLine } from "./match";
+import { createMatcher } from "../shared/matcher";
+import { showLine } from "./match";
 
 /** How often streamed matches go out, and how many make a batch go out at once. */
 const FLUSH_MS = 100;

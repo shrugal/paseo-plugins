@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SearchOptions } from "../shared/contract";
-import { createMatcher, MAX_SHOWN, showLine } from "../server/match";
+import { MAX_SHOWN, showLine } from "../server/match";
+import { createMatcher } from "../shared/matcher";
 
 const options = (query: string, flags: Partial<SearchOptions> = {}): SearchOptions => ({
   query,

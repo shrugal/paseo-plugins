@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spotInModel, type DiffCell, type DiffModel } from "../client/diff";
-import { isWord, stepFrom, targetAt, targetsOf, wordAt, type Target } from "../client/navigate";
+import {
+  isWord,
+  stepFrom,
+  targetAt,
+  targetsInLines,
+  targetsOf,
+  wordAt,
+  type Target,
+} from "../client/navigate";
+import { createMatcher } from "../shared/matcher";
 import { SearchSession, type SessionDeps } from "../client/session";
 import { queryAt } from "../client/source";
 import type { FileMatches, SearchEvent, SearchOptions } from "../shared/contract";
@@ -83,6 +92,27 @@ test("takes the next or previous occurrence from a cursor that is on none", () =
   assert.equal(stepFrom(targets, { path: "z.ts", line: 1, character: 0 }, null, 1), 0);
   assert.equal(stepFrom(targets, { path: "0.ts", line: 1, character: 0 }, null, -1), 3);
   assert.equal(stepFrom([] as Target[], { path: "a", line: 1, character: 0 }, null, 1), null);
+});
+
+test("steps through one file's occurrences and starts over at either end", () => {
+  const matcher = createMatcher({
+    query: "foo",
+    caseSensitive: true,
+    wholeWord: true,
+    regex: false,
+    include: "",
+    exclude: "",
+  });
+  const targets = targetsInLines("a.ts", ["foo foo", "food", "x foo"], matcher);
+  assert.deepEqual(targets, [
+    { path: "a.ts", line: 1, from: 0, to: 3 },
+    { path: "a.ts", line: 1, from: 4, to: 7 },
+    { path: "a.ts", line: 3, from: 2, to: 5 },
+  ]);
+  assert.equal(stepFrom(targets, { path: "a.ts", line: 1, character: 5 }, null, 1), 2);
+  assert.equal(stepFrom(targets, { path: "a.ts", line: 3, character: 3 }, null, 1), 0, "back to the first");
+  assert.equal(stepFrom(targets, { path: "a.ts", line: 1, character: 1 }, null, -1), 2, "back to the last");
+  assert.equal(stepFrom(targets, { path: "a.ts", line: 2, character: 0 }, null, 1), 2, "from between them");
 });
 
 const cell = (content: string, newLine: number | null, widths = 10): DiffCell => ({

@@ -1,5 +1,5 @@
 import { DIFF_ROOT, diffClickAt } from "./diff";
-import { editorAround, editorCaret } from "./editor";
+import { editorAround, editorCaret, type EditorHit } from "./editor";
 import { MARKED_ROOT, markedClickAt } from "./marked";
 import { wordAt, type Location } from "./navigate";
 
@@ -10,6 +10,8 @@ const MAX_QUERY = 200;
 export interface WordSource {
   query: string | undefined;
   location: Location | null;
+  /** The file editor the cursor is in, when it is in one. */
+  editor?: EditorHit;
 }
 
 interface Click {
@@ -62,6 +64,7 @@ export function sourceAt(
     return {
       query: queryAt(caret.text, caret.character, caret.selected),
       location: { path: editor.path, line: caret.line, character: caret.character },
+      editor,
     };
   }
   const click = lastClick;

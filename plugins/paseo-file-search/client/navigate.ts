@@ -40,6 +40,19 @@ export interface Location {
   character: number;
 }
 
+/** Every occurrence in a file's lines, as `matcher` finds them. */
+export function targetsInLines(
+  path: string,
+  lines: readonly string[],
+  matcher: (line: string) => [number, number][],
+): Target[] {
+  const targets: Target[] = [];
+  lines.forEach((text, index) => {
+    for (const [from, to] of matcher(text)) targets.push({ path, line: index + 1, from, to });
+  });
+  return targets;
+}
+
 /** Every marked occurrence, in the order of the results. */
 export function targetsOf(files: FileMatches[]): Target[] {
   const targets: Target[] = [];
