@@ -146,7 +146,9 @@ export class NativeNavigation {
       return line.from + point.character;
     };
     const [anchor, head] = target.name ? nameRange(binding.view.state.sliceDoc(), offset(target.range.start), offset(target.range.end), target.name) : [offset(target.range.start), offset(target.range.end)];
-    binding.view.dispatch({ selection: { anchor, head }, scrollIntoView: true }); binding.view.focus();
+    // Centered like Paseo's own open-at-line scroll, which a plain scrollIntoView would replace with the nearest edge.
+    const scroll = (binding.view.constructor as typeof EditorView).scrollIntoView(anchor, { y: 'center' });
+    binding.view.dispatch({ selection: { anchor, head }, effects: scroll }); binding.view.focus();
     return binding;
   }
   private async openTarget(pane: Pane, origin: () => Target, target: Target) {
