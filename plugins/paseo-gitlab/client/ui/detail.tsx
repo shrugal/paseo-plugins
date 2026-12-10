@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useWorkspace } from "@getpaseo/plugin/client";
 import { useRpc } from "../account";
-import { TextInput, useToast } from "@getpaseo/plugin/client/react-native";
+import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { openDiff, openItem } from "../plugin-client";
@@ -692,13 +692,16 @@ function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
                 </Text>
               </View>
               <View style={styles.spacer} />
-              {checkout ? (
+              {checkout?.branch === name ? (
+                <View style={styles.iconButton} role="img" aria-label={`${name} is checked out`}>
+                  <Icon name="Check" size={15} color={theme.colors.accent} />
+                </View>
+              ) : checkout ? (
                 <IconButton
                   icon="ArrowRightLeft"
-                  label={checkout.branch === name ? `${name} is checked out` : `Check out ${name}`}
+                  label={`Check out ${name}`}
                   onPress={() => checkOut(name)}
-                  disabled={switching !== null || checkout.branch === name}
-                  active={checkout.branch === name}
+                  disabled={switching !== null}
                   theme={theme}
                   styles={styles}
                 />

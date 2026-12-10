@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Diffs and the repository's file viewer are highlighted with the parsers of Paseo's editor, for every language it knows, with the old line tokenizer as the fallback on phones or when Paseo's parsers cannot be found. The old and new sides of a hunk are parsed apart, so a comment opened in removed lines no longer colors the added ones, and a file whose hidden lines were loaded is parsed whole.
+- An issue's Branch row marks the branch that is checked out with a checkmark instead of a dimmed switch button.
 
 ### Removed
 
