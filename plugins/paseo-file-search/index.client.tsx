@@ -5,7 +5,8 @@ import { requestFocus, selectedText } from "./client/focus";
 import { SearchPanel } from "./client/panel";
 import { SearchSession, Sessions } from "./client/session";
 import { forgetClicks, rememberClick } from "./client/source";
-import { wordSearch } from "./client/word-search";
+import { WordHighlights } from "./client/word-highlights";
+import { disarmWordSearch, wordSearch } from "./client/word-search";
 
 /** The page's background as a scheme, for a word search that starts before a Search tab rendered. */
 function pageScheme(): "light" | "dark" {
@@ -30,6 +31,7 @@ export default function contribute(client: PluginClientContext) {
         scheme: () => registry.scheme ?? pageScheme(),
       }),
   );
+  const highlights = new WordHighlights(() => sessions.matchBackground ?? "rgba(234, 179, 8, 0.32)");
   // A diff has no caret; the word search keys use the last click on its code instead.
   const listening = typeof document !== "undefined";
   if (listening) document.addEventListener("pointerdown", rememberClick, true);
@@ -69,10 +71,10 @@ export default function contribute(client: PluginClientContext) {
     // focus; elsewhere, as in a file or a diff, they reach these actions.
     client.addAction({
       id: "word.next",
-      title: "Search the word under the cursor, then its next match",
+      title: "Select the word under the cursor, then its next match",
       icon: "TextSearch",
       context: "workspace",
-      run: (context) => wordSearch(context, sessions, 1),
+      run: (context) => wordSearch(context, sessions, highlights, 1),
     }),
     client.addKeybinding({ action: "word.next", combo: "Mod+D" }),
     client.addCommandCenterItem({
@@ -82,10 +84,10 @@ export default function contribute(client: PluginClientContext) {
     }),
     client.addAction({
       id: "word.previous",
-      title: "Previous match of the searched word",
+      title: "Select the word under the cursor, then its previous match",
       icon: "TextSearch",
       context: "workspace",
-      run: (context) => wordSearch(context, sessions, -1),
+      run: (context) => wordSearch(context, sessions, highlights, -1),
     }),
     client.addKeybinding({ action: "word.previous", combo: "Mod+Shift+D" }),
     client.addCommandCenterItem({
@@ -98,6 +100,8 @@ export default function contribute(client: PluginClientContext) {
     for (const cleanup of cleanups.reverse()) cleanup();
     if (listening) document.removeEventListener("pointerdown", rememberClick, true);
     forgetClicks();
+    disarmWordSearch();
+    highlights.dispose();
     sessions.dispose();
   };
 }

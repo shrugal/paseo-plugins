@@ -12,9 +12,12 @@ export interface WordSource {
   location: Location | null;
   /** The file editor the cursor is in, when it is in one. */
   editor?: EditorHit;
+  /** Counts clicks on diffs, so a key pressed again after the same click can tell. */
+  clickId?: number;
 }
 
 interface Click {
+  id: number;
   root: Element;
   serverId: string;
   workspaceId: string;
@@ -26,13 +29,15 @@ interface Click {
 
 /** A diff has no caret, so the last click on its code stands in for one. */
 let lastClick: Click | undefined;
+let clicks = 0;
 
 /** Records where a primary click on a diff's or marked code landed. */
 export function rememberClick(event: PointerEvent): void {
   if (event.button !== 0) return;
   const target = event.target instanceof Element ? event.target : null;
   if (!target?.closest(`${DIFF_ROOT}, ${MARKED_ROOT}`)) return;
-  lastClick = diffClickAt(event) ?? markedClickAt(event);
+  const click = diffClickAt(event) ?? markedClickAt(event);
+  lastClick = click && { ...click, id: ++clicks };
 }
 
 export function forgetClicks(): void {
@@ -76,5 +81,6 @@ export function sourceAt(
   return {
     query: queryAt(click.text, click.character),
     location: click.line === null ? null : { path: click.path, line: click.line, character: click.character },
+    clickId: click.id,
   };
 }

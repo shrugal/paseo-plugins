@@ -17,18 +17,23 @@ result opens the file in Paseo's own file tab at that line.
 
 ## Word search
 
-In a file or a diff, **Ctrl+D** (**Cmd+D** on macOS) searches the workspace for the word under the
-cursor, with match case and whole word on, and shows the results in the Search tab. Pressed again, it
-selects the next occurrence in the same file, and after the last one the first again; **Ctrl+Shift+D**
-goes the other way. In a file, the occurrences come from the editor, unsaved changes included. A
-selection on one line is searched as it is, and the file filters of the Search tab still apply.
+In a file, the first press of **Ctrl+D** (**Cmd+D** on macOS) selects the whole word under the
+cursor, marks its other occurrences in the file and searches the workspace for it, with match case
+and whole word on; the results show in the Search tab. A selection on one line stays selected and is
+searched as it is. Each further press selects the next occurrence in the same file, and after the last
+one the first again; **Ctrl+Shift+D** goes the other way. The occurrences come from the editor,
+unsaved changes included, and the marks stay while the selection is on one of them.
 
-A diff has no cursor, so there the word is the one you clicked last, and the next key opens the file
-at the next occurrence after it. This works in Paseo's own diffs and in code that other plugins mark
-for the LSP plugin, such as the GitLab plugin's merge request diffs.
+A press counts as a further one only while the selection is the one the last press made. Moving the
+cursor, or selecting something else, makes the next press a first one again, which never jumps.
+
+A diff has no cursor, so there the word is the one you clicked last. The first press after a click
+searches for it; the next one opens the file at the following occurrence, and from there the keys go
+on in the editor. This works in Paseo's own diffs and in code that other plugins mark for the LSP
+plugin, such as the GitLab plugin's merge request diffs.
 
 When an agent's message field has the focus, these keys keep starting dictation and voice mode, as in
-Paseo. Selecting a result in the Search tab also selects its match, so the keys go on from there.
+Paseo. The file filters of the Search tab apply to the word search too.
 
 ## Keyboard shortcut
 
@@ -61,4 +66,6 @@ Requires Paseo 0.20.0 or later and Git on the daemon host. There are no settings
 - Paseo's file tab opens at the line; the plugin then selects the match in the editor.
 - Reading the editor's cursor and a diff's clicked word relies on Paseo's internal page structure,
   as the LSP plugin does, and can stop working after a Paseo update until the plugin follows.
+- The occurrence marks use the browser's CSS Custom Highlight API, so the desktop app and recent
+  browsers show them; elsewhere the keys work without marks.
 - Search reads only files inside the workspace folder and sends nothing to other services.

@@ -19,6 +19,10 @@ export interface EditorView {
     scrollIntoView?: boolean;
   }): void;
   focus(): void;
+  readonly dom: HTMLElement;
+  /** The parts of the document drawn on screen. */
+  readonly visibleRanges: readonly { from: number; to: number }[];
+  domAtPos(position: number): { node: Node; offset: number };
 }
 
 type ViewClass = { scrollIntoView?(position: number, options?: { y?: "center" }): unknown };
@@ -117,6 +121,28 @@ export function editorCaret(view: EditorView): {
     };
   }
   return { line: line.number, character: main.head - line.from, text: line.text, selected: "" };
+}
+
+/** The main selection as `path:line:from:to`, or null when it spans lines. */
+export function selectionKey(path: string, view: EditorView): string | null {
+  const { main } = view.state.selection;
+  const line = view.state.doc.lineAt(main.from);
+  if (view.state.doc.lineAt(main.to).number !== line.number) return null;
+  return targetKey(path, line.number, main.from - line.from, main.to - line.from);
+}
+
+export const targetKey = (path: string, line: number, from: number, to: number) =>
+  `${path}:${line}:${from}:${to}`;
+
+/** Selects `[from, to)` of a 1-based line where it is, without scrolling. */
+export function selectInPlace(view: EditorView, line: number, from: number, to: number): void {
+  const target = view.state.doc.line(line);
+  view.dispatch({
+    selection: {
+      anchor: target.from + Math.min(from, target.text.length),
+      head: target.from + Math.min(to, target.text.length),
+    },
+  });
 }
 
 /** Selects `[from, to)` of a 1-based line, centers it and focuses the editor. */

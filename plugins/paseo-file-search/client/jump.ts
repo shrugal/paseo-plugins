@@ -1,5 +1,5 @@
 import type { PluginWorkspaceLayout } from "@getpaseo/plugin/client";
-import { findEditor, selectInEditor } from "./editor";
+import { findEditor, selectInEditor, type EditorView } from "./editor";
 import type { Target } from "./navigate";
 
 const WAIT_MS = 4000;
@@ -16,13 +16,10 @@ const nextFrame = () =>
 /** Counts jumps, so a jump still waiting for its editor gives way to a newer one. */
 let latest = 0;
 
-function selectTarget(hostId: string, workspaceId: string, target: Target): boolean {
+function selectTarget(hostId: string, workspaceId: string, target: Target): EditorView | undefined {
   const hit = findEditor(hostId, workspaceId, target.path);
-  return (
-    !!hit &&
-    hit.view.state.doc.lines >= target.line &&
-    selectInEditor(hit.view, target.line, target.from, target.to)
-  );
+  if (!hit || hit.view.state.doc.lines < target.line) return undefined;
+  return selectInEditor(hit.view, target.line, target.from, target.to) ? hit.view : undefined;
 }
 
 function isSelected(hostId: string, workspaceId: string, target: Target): boolean {
@@ -45,10 +42,11 @@ export async function openTarget(
   hostId: string,
   workspaceId: string,
   target: Target,
-): Promise<void> {
+): Promise<EditorView | undefined> {
   const jump = ++latest;
   // The file on screen already, as for the next match in the same file: select in place.
-  if (selectTarget(hostId, workspaceId, target)) return;
+  const shown = selectTarget(hostId, workspaceId, target);
+  if (shown) return shown;
   try {
     const tab = layout
       .get()
@@ -57,22 +55,24 @@ export async function openTarget(
     else layout.open({ panelId: "paseo/file", params: { path: target.path } });
   } catch (error) {
     console.warn("[file-search] Could not open the file", error);
-    return;
+    return undefined;
   }
   for (const started = Date.now(); Date.now() - started < WAIT_MS;) {
-    if (jump !== latest) return;
-    if (selectTarget(hostId, workspaceId, target)) {
+    if (jump !== latest) return undefined;
+    const view = selectTarget(hostId, workspaceId, target);
+    if (view) {
       await sleep(SETTLE_MS);
       if (jump === latest && !isSelected(hostId, workspaceId, target))
         selectTarget(hostId, workspaceId, target);
-      return;
+      return view;
     }
     await nextFrame();
   }
-  if (jump !== latest) return;
+  if (jump !== latest) return undefined;
   try {
     layout.open({ panelId: "paseo/file", params: { path: target.path, lineStart: target.line } });
   } catch (error) {
     console.warn("[file-search] Could not open the file", error);
   }
+  return undefined;
 }

@@ -13,6 +13,8 @@ import {
 import { createMatcher } from "../shared/matcher";
 import { SearchSession, type SessionDeps } from "../client/session";
 import { queryAt } from "../client/source";
+import { selectionKey } from "../client/editor";
+import { findOccurrences } from "../client/word-highlights";
 import type { FileMatches, SearchEvent, SearchOptions } from "../shared/contract";
 
 test("finds the word at the caret, also right after it", () => {
@@ -220,4 +222,39 @@ test("ignores events of a replaced search and marks the occurrence a word search
   assert.equal(session.targets().length, 4);
   session.setCurrent(3);
   assert.equal(session.getState().current, 3);
+});
+
+test("finds a word's occurrences as document positions", () => {
+  const view = { state: { sliceDoc: () => "foo bar\nfood foo\n  foo" } } as unknown as Parameters<
+    typeof findOccurrences
+  >[0];
+  const options = {
+    query: "foo",
+    caseSensitive: true,
+    wholeWord: true,
+    regex: false,
+    include: "",
+    exclude: "",
+  };
+  assert.deepEqual(findOccurrences(view, options), [
+    { from: 0, to: 3 },
+    { from: 13, to: 16 },
+    { from: 19, to: 22 },
+  ]);
+});
+
+test("keys a selection by file, line and columns, and not one across lines", () => {
+  const doc = ["const a = 1;", "a + 1"];
+  const lineAt = (position: number) => {
+    const number = position <= doc[0]!.length ? 1 : 2;
+    const from = number === 1 ? 0 : doc[0]!.length + 1;
+    return { from, to: from + doc[number - 1]!.length, text: doc[number - 1]!, number };
+  };
+  const view = (from: number, to: number) =>
+    ({ state: { doc: { lineAt }, selection: { main: { from, to, head: to } } } }) as unknown as Parameters<
+      typeof selectionKey
+    >[1];
+  assert.equal(selectionKey("a.ts", view(6, 7)), "a.ts:1:6:7");
+  assert.equal(selectionKey("a.ts", view(13, 14)), "a.ts:2:0:1");
+  assert.equal(selectionKey("a.ts", view(6, 14)), null);
 });

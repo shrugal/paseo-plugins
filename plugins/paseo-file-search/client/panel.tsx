@@ -93,9 +93,11 @@ export function SearchPanel({
   const session = sessions.get(workspaceId);
   const search = useSyncExternalStore(session.subscribe, session.getState, session.getState);
   const scheme = colorScheme(colors.surface0);
+  const matchColor = withAlpha(colors.statusWarning, 0.32, "rgba(234, 179, 8, 0.32)");
   useEffect(() => {
     sessions.scheme = scheme;
-  }, [sessions, scheme]);
+    sessions.matchBackground = matchColor;
+  }, [sessions, scheme, matchColor]);
 
   // A search that started elsewhere, such as a word search, shows its query and options here.
   useEffect(() => {
