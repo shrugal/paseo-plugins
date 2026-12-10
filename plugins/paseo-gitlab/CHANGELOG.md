@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The MR diff and the repository's commit and compare diffs mark their new-side lines for the LSP plugin, which adds hover documentation, go to definition, references and squiggles to them when the workspace is a checkout of the project.
 
+### Changed
+
+- Diffs and the repository's file viewer are highlighted with the parsers of Paseo's editor, for every language it knows, with the old line tokenizer as the fallback on phones or when Paseo's parsers cannot be found. The old and new sides of a hunk are parsed apart, so a comment opened in removed lines no longer colors the added ones, and a file whose hidden lines were loaded is parsed whole.
+
 ### Removed
 
 - The event router, subscriptions, the coordinator, `gitlab snapshot`, `gitlab daemon`, the `routing-gitlab-events` skill and the event settings. They were built on `paseo-fleet-kit` and the channels protocol, which this repository no longer carries. The MCP server drops `gitlab_subscribe`, `gitlab_unsubscribe`, `gitlab_list_subscriptions` and `gitlab_set_coordinator`.

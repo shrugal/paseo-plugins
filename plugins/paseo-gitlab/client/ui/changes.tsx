@@ -30,7 +30,8 @@ import {
   type Ui,
 } from "./detail";
 import { lineNumber, rangeLabel, suggestionFor, type CodeSelection } from "./code-comment";
-import { highlightLine, languageOf, tokenPalette, type HighlightState, type Token } from "./highlight";
+import { useCodeParser } from "./code-parser";
+import { highlightDiff, highlightText, languageOf, tokenPalette, type Token } from "./highlight";
 import { firstChangedLine, hideWhitespace, splitRows, TAIL, withContext, type ShownLine } from "./diff-view";
 import { detailKey } from "./queries";
 import { draftsKey, ReviewBar } from "./review";
@@ -457,19 +458,20 @@ export function FileDiff({
   const title = file.renamedFile ? `${file.oldPath} → ${file.newPath}` : file.newPath;
   const [visibleWidth, setVisibleWidth] = useState(0);
   const pinned = wrap ? null : [{ width: visibleWidth || undefined }, PIN_LEFT];
-  const highlighted = useMemo(() => {
-    const language = languageOf(file.newPath);
-    let state: HighlightState = { inBlock: false };
-    return lines.map((line) => {
-      if (line.kind === "hunk") {
-        state = { inBlock: false };
-        return [];
-      }
-      const result = highlightLine(line.text, language, state);
-      state = result.state;
-      return result.tokens;
-    });
-  }, [lines, file.newPath]);
+  const codeParser = useCodeParser();
+  const language = languageOf(file.newPath);
+  const parse = useMemo(
+    () => (codeParser ? (text: string) => codeParser(text, file.newPath) : null),
+    [codeParser, file.newPath],
+  );
+  const fileTokens = useMemo(
+    () => (fileLines ? { lines: fileLines, tokens: highlightText(fileLines, language, parse) } : null),
+    [fileLines, language, parse],
+  );
+  const highlighted = useMemo(
+    () => highlightDiff(lines, language, parse, fileTokens),
+    [lines, language, parse, fileTokens],
+  );
   const commentable = canComment && Boolean(handlers);
   const low = selection ? Math.min(selection.anchor, selection.focus) : -1;
   const high = selection ? Math.max(selection.anchor, selection.focus) : -1;

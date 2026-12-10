@@ -1,4 +1,5 @@
-export type TokenKind = "plain" | "keyword" | "string" | "comment" | "number" | "annotation" | "type";
+export type TokenKind =
+  "plain" | "keyword" | "string" | "comment" | "number" | "annotation" | "type" | "definition";
 
 export interface Token {
   text: string;
@@ -255,6 +256,134 @@ export function highlightLine(
   return { tokens, state: { inBlock } };
 }
 
+export interface HighlightSpan {
+  from: number;
+  to: number;
+  classes: string;
+}
+
+export type ParseCode = (text: string) => HighlightSpan[] | null;
+
+export interface DiffLineText {
+  kind: "added" | "removed" | "context" | "hunk";
+  newLine: number | null;
+  text: string;
+}
+
+export interface FileTokens {
+  lines: string[];
+  tokens: Token[][];
+}
+
+const KINDS_BY_PRIORITY: TokenKind[] = [
+  "comment",
+  "string",
+  "keyword",
+  "number",
+  "type",
+  "annotation",
+  "definition",
+];
+
+export function kindOf(classes: string): TokenKind {
+  const names = classes.split(" ");
+  return KINDS_BY_PRIORITY.find((kind) => names.includes(kind)) ?? "plain";
+}
+
+export function spanTokens(lines: string[], spans: HighlightSpan[]): Token[][] {
+  let next = 0;
+  let lineStart = 0;
+  return lines.map((text) => {
+    const tokens: Token[] = [];
+    const lineEnd = lineStart + text.length;
+    while (next < spans.length && spans[next]!.to <= lineStart) {
+      next += 1;
+    }
+    let at = lineStart;
+    for (let index = next; index < spans.length && spans[index]!.from < lineEnd; index += 1) {
+      const span = spans[index]!;
+      const from = Math.max(span.from, at);
+      const to = Math.min(span.to, lineEnd);
+      if (from > at) {
+        push(tokens, text.slice(at - lineStart, from - lineStart), "plain");
+      }
+      if (to > from) {
+        push(tokens, text.slice(from - lineStart, to - lineStart), kindOf(span.classes));
+        at = to;
+      }
+    }
+    push(tokens, text.slice(at - lineStart), "plain");
+    lineStart = lineEnd + 1;
+    return tokens;
+  });
+}
+
+export function highlightText(texts: string[], language: string | null, parse: ParseCode | null): Token[][] {
+  const spans = parse?.(texts.join("\n"));
+  if (spans?.length) {
+    return spanTokens(texts, spans);
+  }
+  let state: HighlightState = { inBlock: false };
+  return texts.map((text) => {
+    const result = highlightLine(text, language, state);
+    state = result.state;
+    return result.tokens;
+  });
+}
+
+function highlightHunk(
+  lines: DiffLineText[],
+  result: Token[][],
+  from: number,
+  to: number,
+  language: string | null,
+  parse: ParseCode | null,
+): void {
+  for (const skipped of ["added", "removed"] as const) {
+    const indexes: number[] = [];
+    for (let index = from; index < to; index += 1) {
+      if (lines[index]!.kind !== skipped) {
+        indexes.push(index);
+      }
+    }
+    const tokens = highlightText(
+      indexes.map((index) => lines[index]!.text),
+      language,
+      parse,
+    );
+    indexes.forEach((index, at) => {
+      if (skipped === "removed" || lines[index]!.kind === "removed") {
+        result[index] = tokens[at]!;
+      }
+    });
+  }
+}
+
+export function highlightDiff(
+  lines: DiffLineText[],
+  language: string | null,
+  parse: ParseCode | null,
+  file: FileTokens | null = null,
+): Token[][] {
+  const result: Token[][] = lines.map(() => []);
+  let start = 0;
+  for (let index = 0; index <= lines.length; index += 1) {
+    if (index === lines.length || lines[index]!.kind === "hunk") {
+      highlightHunk(lines, result, start, index, language, parse);
+      start = index + 1;
+    }
+  }
+  if (file) {
+    lines.forEach((line, index) => {
+      const at = line.kind === "removed" || line.newLine === null ? -1 : line.newLine - 1;
+      if (at >= 0 && file.lines[at] === line.text && file.tokens[at]) {
+        result[index] = file.tokens[at];
+      }
+    });
+  }
+  return result;
+}
+
 const DARK: Record<TokenKind, string | null> = {
   plain: null,
   keyword: "#ff7b72",
@@ -263,6 +392,7 @@ const DARK: Record<TokenKind, string | null> = {
   number: "#79c0ff",
   annotation: "#d2a8ff",
   type: "#ffa657",
+  definition: "#d2a8ff",
 };
 
 const LIGHT: Record<TokenKind, string | null> = {
@@ -273,6 +403,7 @@ const LIGHT: Record<TokenKind, string | null> = {
   number: "#0550ae",
   annotation: "#8250df",
   type: "#953800",
+  definition: "#8250df",
 };
 
 export function tokenPalette(background: string): Record<TokenKind, string | null> {

@@ -164,7 +164,9 @@ approvals, merge, pipeline, description — alongside.
 
 The diff supports:
 
-- **Syntax highlighting** and horizontal scrolling, with a **Wrap lines** toggle.
+- **Syntax highlighting** with the parsers of Paseo's editor, for every language
+  the editor knows, and horizontal scrolling, with a **Wrap lines** toggle. Each side
+  of a hunk is parsed on its own, and expanded files are parsed whole.
 - **Side-by-side** or inline, and **hide whitespace-only changes**.
 - **Expand context** — pull in the unchanged lines around a hunk from the file at
   the head commit.
@@ -257,7 +259,7 @@ its log attached.
 Browse the project itself in the main area, the way GitLab's repository pages work:
 
 - **Files** — the tree at any branch or commit, with a file viewer and syntax
-  highlighting.
+  highlighting with the parsers of Paseo's editor.
 - **Commits** — the history, paginated, each opening its own diff.
 - **Branches** — search, how far each is **ahead and behind** the default branch,
   **compare**, **create a merge request** from a branch, create a new branch, and

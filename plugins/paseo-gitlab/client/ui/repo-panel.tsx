@@ -28,7 +28,8 @@ import { FileDiff, fileKey, useCodeMarks, useLocalFile } from "./changes";
 import { Badge, Button, Centered, ConfirmButton, errorText, HostContext, IconButton } from "./common";
 import type { Ui } from "./detail";
 import { timeAgo } from "./format";
-import { highlightLine, languageOf, tokenPalette, type HighlightState } from "./highlight";
+import { useCodeParser } from "./code-parser";
+import { highlightText, languageOf, tokenPalette } from "./highlight";
 import { STATUS_KEY } from "./queries";
 import { useStyles } from "./styles";
 import { workspaceKey } from "./workspace-card";
@@ -175,15 +176,12 @@ function FileView({
   const shown = lines
     ? (lines[lines.length - 1] === "" ? lines.slice(0, -1) : lines).slice(0, MAX_FILE_LINES)
     : [];
-  const highlighted = useMemo(() => {
-    const language = languageOf(path);
-    let state: HighlightState = { inBlock: false };
-    return shown.map((line) => {
-      const result = highlightLine(line, language, state);
-      state = result.state;
-      return result.tokens;
-    });
-  }, [lines, path]);
+  const codeParser = useCodeParser();
+  const highlighted = useMemo(
+    () =>
+      highlightText(shown, languageOf(path), codeParser ? (text: string) => codeParser(text, path) : null),
+    [lines, path, codeParser],
+  );
   const palette = tokenPalette(theme.colors.surface0);
   const webUrl = webUrlFor(ui.host, projectPath, "blob", refName, path);
   const cell = { fontFamily: MONO, fontSize: 11, lineHeight: 17 };
