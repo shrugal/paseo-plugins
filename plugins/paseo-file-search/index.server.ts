@@ -1,10 +1,14 @@
-import type { PaseoApi } from "@getpaseo/client";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { highlightLines, searchStream } from "./shared/contract";
 import { search, SearchError } from "./server/grep";
 import { clearHighlightCache, highlight } from "./server/highlight";
 
-async function workspaceDirectory(paseo: PaseoApi, workspaceId: string): Promise<string> {
+// Paseo resolves even type imports when it builds a plugin, and an install from Git has no dev
+// dependencies, so the daemon API's type comes through the SDK, which Paseo provides.
+async function workspaceDirectory(
+  paseo: PluginHandlerContext["paseo"],
+  workspaceId: string,
+): Promise<string> {
   const workspace = await paseo.workspaces.ref(workspaceId).refresh();
   if (!workspace) throw new SearchError("This workspace is not available on the host.");
   return workspace.workspaceDirectory;
