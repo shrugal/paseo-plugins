@@ -21,6 +21,22 @@ export function wordAt(text: string, character: number): { from: number; to: num
   return { from, to };
 }
 
+/**
+ * The word the first word search key selects: the word at the caret, or the whole word around a
+ * selection that is part of one. Undefined for a selection that is not inside one word, which is
+ * searched as it is.
+ */
+export function wordToSelect(
+  text: string,
+  character: number,
+  selected: string,
+): { from: number; to: number } | undefined {
+  const word = wordAt(text, character);
+  if (!selected) return word;
+  if (!WHOLE_WORD.test(selected) || !word) return undefined;
+  return word.from <= character && character + selected.length <= word.to ? word : undefined;
+}
+
 /** Whether a query is one word, so searching it as a whole word cannot miss it. */
 export const isWord = (query: string) => WHOLE_WORD.test(query);
 

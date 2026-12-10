@@ -19,8 +19,8 @@ result opens the file in Paseo's own file tab at that line.
 
 In a file, the first press of **Ctrl+D** (**Cmd+D** on macOS) selects the whole word under the
 cursor, marks its other occurrences in the file and searches the workspace for it, with match case
-and whole word on; the results show in the Search tab. A selection on one line stays selected and is
-searched as it is. Each further press selects the next occurrence in the same file, and after the last
+and whole word on; the results show in the Search tab. A selection inside one word grows to the whole
+word; any other selection on one line stays selected and is searched as it is. Each further press selects the next occurrence in the same file, and after the last
 one the first again; **Ctrl+Shift+D** goes the other way. The occurrences come from the editor,
 unsaved changes included, and the marks stay while the selection is on one of them.
 

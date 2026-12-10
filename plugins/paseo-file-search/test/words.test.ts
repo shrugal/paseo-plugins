@@ -8,6 +8,7 @@ import {
   targetsInLines,
   targetsOf,
   wordAt,
+  wordToSelect,
   type Target,
 } from "../client/navigate";
 import { createMatcher } from "../shared/matcher";
@@ -257,4 +258,14 @@ test("keys a selection by file, line and columns, and not one across lines", () 
   assert.equal(selectionKey("a.ts", view(6, 7)), "a.ts:1:6:7");
   assert.equal(selectionKey("a.ts", view(13, 14)), "a.ts:2:0:1");
   assert.equal(selectionKey("a.ts", view(6, 14)), null);
+});
+
+test("grows a selection inside one word to the word, and keeps any other selection", () => {
+  const text = "  this.getName(); // ok";
+  assert.deepEqual(wordToSelect(text, 10, ""), { from: 7, to: 14 }, "the caret's word");
+  assert.deepEqual(wordToSelect(text, 10, "Na"), { from: 7, to: 14 }, "part of a word");
+  assert.deepEqual(wordToSelect(text, 7, "getName"), { from: 7, to: 14 }, "the whole word");
+  assert.equal(wordToSelect(text, 2, "this.get"), undefined, "across words");
+  assert.equal(wordToSelect(text, 13, "e("), undefined, "past the word's end");
+  assert.equal(wordToSelect(text, 0, ""), undefined, "no word at the caret");
 });

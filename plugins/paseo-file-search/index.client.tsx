@@ -2,7 +2,7 @@ import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/p
 import { highlightLines, searchStream } from "./shared/contract";
 import { colorScheme } from "./client/colors";
 import { requestFocus, selectedText } from "./client/focus";
-import { SearchPanel } from "./client/panel";
+import { MARK_ALPHA, SearchPanel } from "./client/panel";
 import { SearchSession, Sessions } from "./client/session";
 import { forgetClicks, rememberClick } from "./client/source";
 import { WordHighlights } from "./client/word-highlights";
@@ -31,7 +31,7 @@ export default function contribute(client: PluginClientContext) {
         scheme: () => registry.scheme ?? pageScheme(),
       }),
   );
-  const highlights = new WordHighlights(() => sessions.matchBackground ?? "rgba(234, 179, 8, 0.32)");
+  const highlights = new WordHighlights(() => sessions.markColor ?? `rgba(234, 179, 8, ${MARK_ALPHA})`);
   // A diff has no caret; the word search keys use the last click on its code instead.
   const listening = typeof document !== "undefined";
   if (listening) document.addEventListener("pointerdown", rememberClick, true);

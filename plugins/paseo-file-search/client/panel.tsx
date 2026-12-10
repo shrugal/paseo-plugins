@@ -22,6 +22,8 @@ import { buildSpans } from "./spans";
 import type { FileTokens, TokenStore } from "./tokens";
 
 const DEBOUNCE_MS = 250;
+/** The word search marks in an editor are fainter than the matches in result rows. */
+export const MARK_ALPHA = 0.16;
 
 const panelStateSchema = z.object({
   query: z.string(),
@@ -93,11 +95,11 @@ export function SearchPanel({
   const session = sessions.get(workspaceId);
   const search = useSyncExternalStore(session.subscribe, session.getState, session.getState);
   const scheme = colorScheme(colors.surface0);
-  const matchColor = withAlpha(colors.statusWarning, 0.32, "rgba(234, 179, 8, 0.32)");
+  const markColor = withAlpha(colors.statusWarning, MARK_ALPHA, `rgba(234, 179, 8, ${MARK_ALPHA})`);
   useEffect(() => {
     sessions.scheme = scheme;
-    sessions.matchBackground = matchColor;
-  }, [sessions, scheme, matchColor]);
+    sessions.markColor = markColor;
+  }, [sessions, scheme, markColor]);
 
   // A search that started elsewhere, such as a word search, shows its query and options here.
   useEffect(() => {

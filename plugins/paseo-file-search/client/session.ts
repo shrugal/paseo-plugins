@@ -181,8 +181,8 @@ export class Sessions {
   private readonly sessions = new Map<string, SearchSession>();
   /** The scheme of the last theme a Search tab drew with; word searches can start before one renders. */
   scheme: "light" | "dark" | null = null;
-  /** The match color of the last Search tab drawn, which the word search marks in editors reuse. */
-  matchBackground: string | null = null;
+  /** The editor mark color for the last Search tab's theme: its match color, fainter. */
+  markColor: string | null = null;
   private readonly create: (workspaceId: string) => SearchSession;
 
   constructor(create: (workspaceId: string, sessions: Sessions) => SearchSession) {

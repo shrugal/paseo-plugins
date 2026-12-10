@@ -10,7 +10,7 @@ import {
   type EditorView,
 } from "./editor";
 import { openTarget } from "./jump";
-import { isWord, stepFrom, targetsInLines, wordAt, type Location, type Target } from "./navigate";
+import { isWord, stepFrom, targetsInLines, wordToSelect, type Location, type Target } from "./navigate";
 import type { Sessions } from "./session";
 import { sourceAt } from "./source";
 import type { WordHighlights } from "./word-highlights";
@@ -85,8 +85,8 @@ export function wordSearch(
     const repeat = !!armed && armed.query === searched && armed.key === key;
     if (!repeat) {
       const caret = editorCaret(view);
-      const word = caret.selected ? undefined : wordAt(caret.text, caret.character);
-      const query = caret.selected ? source.query : word && caret.text.slice(word.from, word.to);
+      const word = wordToSelect(caret.text, caret.character, caret.selected);
+      const query = word ? caret.text.slice(word.from, word.to) : caret.selected ? source.query : undefined;
       if (query) {
         const from = word ? word.from : caret.character;
         const to = word ? word.to : caret.character + caret.selected.length;
