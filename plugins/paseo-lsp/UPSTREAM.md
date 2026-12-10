@@ -25,6 +25,9 @@ These are written in upstream's style, one commit each, so they can go back upst
   layout from its component's React state. For it, `editor.lookup`, `editor.inspect` and the symbol requests take
   `disk`, and lookups and inspections take `shown`.
 - The server lists a file's symbols and searches workspace symbols across every server configured for the workspace.
+- Code that other plugins mark with `data-lsp-*` attributes gets hover, navigation, the Ctrl/Cmd underline and
+  diagnostics, read from the DOM, and a file that no server covers is checked every 30 seconds instead of every
+  second.
 
 These stay in this copy:
 

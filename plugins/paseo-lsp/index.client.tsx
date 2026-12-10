@@ -31,7 +31,7 @@ export default function contribute(client: PluginClientContext) {
     return () => subscription();
   };
   function Installer(props: PluginSidebarItemProps) {
-    return <NativeInstaller {...props} watchLoading={watchLoading} openResults={workspaceId => client.openPanel('navigation', { workspaceId, location: 'explorer' })} openDiff={workspaceId => client.openPanel('rename-diff', { workspaceId, location: 'workspace' })} />;
+    return <NativeInstaller {...props} watchLoading={watchLoading} openResults={workspaceId => client.openPanel('navigation', { workspaceId, location: 'explorer' })} openDiff={workspaceId => client.openPanel('rename-diff', { workspaceId, location: 'workspace' })} openFile={(workspaceId, path, line) => client.workspaceLayout(workspaceId).open({ panelId: 'paseo/file', params: { path, lineStart: line } })} />;
   }
   const removeSettings = client.addSettingsScreen({ id: 'servers', title: 'Default servers', icon: 'Server', Component: LspSettings });
   const remove = client.addSidebarFooterItem({ id: 'native-navigation', title: 'Native code navigation', Component: Installer });

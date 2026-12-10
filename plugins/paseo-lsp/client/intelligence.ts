@@ -5,7 +5,8 @@ import { appendMarkdown } from './markdown.ts';
 import { Completions } from './completion.ts';
 import { nativeEditors, editorBuffers, type Binding } from './native.ts';
 import { diffLayer, diffSurfaces, inDiff, surfaceAt, workspaceBuffers } from './diff.ts';
-import { diffPoint, rangeBoxes, shownLines, visibleFiles, wordAt, type DiffModel, type DiffPoint, type DiffSurface } from './diff-layout.ts';
+import { diffPoint, rangeBoxes, shownLines, visibleFiles, wordAt, type DiffModel, type DiffSurface } from './diff-layout.ts';
+import { lineSpan, markedAt, markedFiles, markedLines, markedPoint, shownOf, textRange, type MarkedLine } from './marked.ts';
 import { positionOffset, type Diagnostic, type EditorApi, type ShownLine, type Signature, type Target, type TooltipBlock } from '../shared/contracts.ts';
 
 export type IntelligenceColors = Pick<PluginTheme['colors'], 'border' | 'surface0' | 'foreground' | 'accent'>;
@@ -13,7 +14,13 @@ type Link = { binding: Binding; doc: EditorView['state']['doc']; from: number; t
 type RecordState = { binding: Binding; doc: EditorView['state']['doc']; changed: number; checked: number; pending: boolean; error?: string; diagnostics: Diagnostic[] };
 // Diagnostics of a file that a diff shows, kept only on the lines it shows that still match the file.
 type DiffRecord = { workspaceId: string; path: string; model?: DiffModel; shown: ShownLine[]; signature: string; checked: number; pending: boolean; error?: string; diagnostics: Diagnostic[] };
-type DiffLink = { root: HTMLElement; scroll: HTMLElement; cursor: string; path: string; line: number; from: number; to: number; text: string; found: boolean };
+// The same for a file that another plugin's marked code shows, per root.
+type MarkedRecord = DiffRecord & { root: HTMLElement };
+// A word on a line that a diff or marked code shows, looked up like the text of an editor.
+type ShownLink = { path: string; line: number; from: number; to: number; text: string; found: boolean };
+type ShownPoint = { workspaceId: string; path: string; line: number; character: number; text: string };
+type DiffLink = ShownLink & { root: HTMLElement; scroll: HTMLElement; cursor: string };
+type MarkedLink = ShownLink & { element: HTMLElement };
 const severityColor = (severity: number, accent: string) => severity === 1 ? '#ed6666' : severity === 2 ? '#d6a642' : accent;
 function covers(range: Target['range'], line: number, character: number) {
   return (line > range.start.line || (line === range.start.line && character >= range.start.character)) && (line < range.end.line || (line === range.end.line && character <= range.end.character));
@@ -42,6 +49,11 @@ export class Intelligence {
   private diffModels = new WeakMap<HTMLElement, DiffModel>();
   private diffLink?: DiffLink;
   private diffFrame = 0;
+  private markedRecords = new Map<string, MarkedRecord>();
+  private markedRoots = new Set<HTMLElement>();
+  private rootIds = new WeakMap<HTMLElement, number>();
+  private nextRoot = 0;
+  private markedLink?: MarkedLink;
   private colors: IntelligenceColors;
   private timer: ReturnType<typeof setInterval>;
   private observer: MutationObserver;
@@ -57,13 +69,14 @@ export class Intelligence {
     document.addEventListener('scroll', this.scroll, true);
     window.addEventListener('blur', this.clearLink);
     this.observer = new MutationObserver(() => { if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.paint(); }); });
-    this.observer.observe(document.body, { childList: true, subtree: true });
+    this.observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     this.timer = setInterval(() => this.tick(), 250); this.tick();
   }
   update(api: EditorApi, colors: IntelligenceColors, notify: (message: string, error?: boolean) => void) {
     this.api = api; this.notify = notify; this.colors = colors;
     this.style.textContent = `::highlight(${this.id}-link) { text-decoration: underline; text-underline-offset: 3px; }
 [data-testid="file-source-editor"][data-lsp-link] .cm-content { cursor: pointer; }
+[data-lsp-line][data-lsp-link] { cursor: pointer; }
 ` + [1, 2, 3, 4].map(severity => `::highlight(${this.id}-${severity}) { text-decoration: underline wavy ${severity === 1 ? '#ed6666' : severity === 2 ? '#d6a642' : colors.accent}; text-underline-offset: 3px; }`).join('\n') + `
 [data-testid="file-source-editor"] .cm-tooltip-autocomplete {background:${colors.surface0};color:${colors.foreground};border-color:${colors.border}}
 [data-testid="file-source-editor"] .cm-tooltip-autocomplete > ul > li[aria-selected="true"] {background:${colors.accent};color:${colors.surface0}}
@@ -127,6 +140,8 @@ export class Intelligence {
     const pointer = this.pointer;
     const surface = pointer && inDiff(pointer.target) ? surfaceAt(this.hostId, pointer.target) : undefined;
     if (surface) { this.updateDiffLink(surface, pointer!); return; }
+    const marked = pointer && markedAt(this.hostId, pointer.target);
+    if (marked) { this.updateMarkedLink(marked, pointer!); return; }
     const binding = pointer && nativeEditors(this.hostId).find(item => item.element.contains(pointer.target as Node));
     const offset = binding?.view.posAtCoords({ x: pointer!.x, y: pointer!.y });
     const word = binding && offset != null ? binding.view.state.wordAt(offset) : null;
@@ -164,18 +179,33 @@ export class Intelligence {
     this.diffLink = link;
     void this.resolveDiffLink(link, surface.pane.workspaceId);
   }
-  private async resolveDiffLink(link: DiffLink, workspaceId: string) {
+  // In marked code, the word comes from the line's text and is underlined with a highlight like an editor's.
+  private updateMarkedLink(line: MarkedLine, pointer: { x: number; y: number }) {
+    const point = markedPoint(line, pointer.x, pointer.y), word = point?.over ? wordAt(point.text, point.character) : undefined;
+    if (!point || !word) { this.clearLink(); return; }
+    const current = this.markedLink;
+    if (current && current.element === point.element && current.from === word.from && current.text === point.text) return;
+    this.clearLink();
+    const link: MarkedLink = { element: point.element, path: point.path, line: point.line, from: word.from, to: word.to, text: point.text, found: false };
+    this.markedLink = link;
+    void this.resolveShownLink(link, point.workspaceId, () => this.markedLink, () => { link.element.dataset.lspLink = ''; this.paintLink(); });
+  }
+  private resolveDiffLink(link: DiffLink, workspaceId: string) {
+    return this.resolveShownLink(link, workspaceId, () => this.diffLink, () => { link.scroll.style.cursor = 'pointer'; this.paintDiffs(); });
+  }
+  private async resolveShownLink(link: ShownLink, workspaceId: string, current: () => ShownLink | undefined, found: () => void) {
     await new Promise(resolve => setTimeout(resolve, 100));
-    if (this.stopped || this.diffLink !== link) return;
+    if (this.stopped || current() !== link) return;
     try {
       this.workspaces.add(workspaceId);
       const response = await this.api.lookup({ kind: 'definition', workspaceId, editorId: this.editorId, path: link.path, buffers: workspaceBuffers(this.hostId, workspaceId), position: { line: link.line, character: link.from }, disk: this.disk(workspaceId, link.path), shown: [{ line: link.line, text: link.text }] });
-      if (this.stopped || this.diffLink !== link || !response.targets.length) return;
-      link.found = true; link.scroll.style.cursor = 'pointer'; this.paintDiffs();
+      if (this.stopped || current() !== link || !response.targets.length) return;
+      link.found = true; found();
     } catch { /* A symbol without a definition simply stays plain. */ }
   }
   private clearLink = () => {
     if (this.diffLink) { this.diffLink.scroll.style.cursor = this.diffLink.cursor; const found = this.diffLink.found; this.diffLink = undefined; if (found) this.paintDiffs(); }
+    if (this.markedLink) { delete this.markedLink.element.dataset.lspLink; this.markedLink = undefined; CSS.highlights?.delete(`${this.id}-link`); }
     if (!this.link) return;
     delete this.link.binding.element.dataset.lspLink; this.link = undefined; CSS.highlights?.delete(`${this.id}-link`);
   };
@@ -183,16 +213,18 @@ export class Intelligence {
     if (this.stopped || !CSS.highlights || typeof Highlight === 'undefined') return;
     const link = this.link;
     if (link && (!link.binding.element.isConnected || link.binding.view.state.doc !== link.doc)) { this.clearLink(); return; }
-    if (!link?.found) { CSS.highlights.delete(`${this.id}-link`); return; }
-    try {
+    const marked = this.markedLink, ranges: Range[] = [];
+    if (link?.found) try {
       const a = link.binding.view.domAtPos(link.from), b = link.binding.view.domAtPos(link.to);
-      const range = document.createRange(); range.setStart(a.node, a.offset); range.setEnd(b.node, b.offset);
-      CSS.highlights.set(`${this.id}-link`, new Highlight(range));
-    } catch { CSS.highlights.delete(`${this.id}-link`); }
+      const range = document.createRange(); range.setStart(a.node, a.offset); range.setEnd(b.node, b.offset); ranges.push(range);
+    } catch { /* The editor's DOM changed under the link; the next paint draws it again. */ }
+    if (marked?.found && marked.element.isConnected && marked.element.textContent === marked.text) { const range = textRange(marked.element, marked.from, marked.to); if (range) ranges.push(range); }
+    if (ranges.length) CSS.highlights.set(`${this.id}-link`, new Highlight(...ranges)); else CSS.highlights.delete(`${this.id}-link`);
   }
   private scroll = (event: Event) => {
     // The diff updates a file's horizontal scroll in its own handler, after this one, so its marks follow a frame later.
     if (inDiff(event.target)) { this.hide(); this.clearLink(); cancelAnimationFrame(this.diffFrame); this.diffFrame = requestAnimationFrame(() => { this.diffFrame = 0; this.paintDiffs(); }); return; }
+    if (event.target instanceof Node && [...this.markedRoots].some(root => root.contains(event.target as Node) || (event.target as Node).contains(root))) { this.hide(); this.clearLink(); }
     if (event.target !== document && ![...this.records.values()].some(({ binding }) => event.target instanceof Node && (binding.element.contains(event.target) || event.target.contains(binding.element)))) return;
     this.hide(); this.clearLink(); this.paint();
   };
@@ -204,6 +236,8 @@ export class Intelligence {
     this.clearLink();
     const surface = inDiff(event.target) ? surfaceAt(this.hostId, event.target) : undefined;
     if (surface) { this.diffMouse(surface, event); return; }
+    const marked = markedAt(this.hostId, event.target);
+    if (marked) { this.markedMouse(marked, event); return; }
     const binding = nativeEditors(this.hostId).find(item => item.element.contains(event.target as Node));
     const record = binding && this.records.get(binding.view);
     if (!binding || !record || record.doc !== binding.view.state.doc) return;
@@ -224,18 +258,28 @@ export class Intelligence {
     const request = this.hoverRequest;
     this.hoverTimer = setTimeout(() => {
       if (items.length) this.showTooltip(diagnosticText(items), event.clientX, event.clientY, diffFont(surface));
-      else void this.diffHover(point, request, event.clientX, event.clientY);
+      else void this.shownHover({ workspaceId: surface.pane.workspaceId, path: point.path, line: point.line, character: point.character, text: point.cell.content }, request, event.clientX, event.clientY, diffFont(surface));
     }, 250);
   }
-  private async diffHover(point: DiffPoint, request: number, x: number, y: number) {
-    const { pane } = point.surface, editor = nativeEditors(this.hostId)[0];
+  private markedMouse(line: MarkedLine, event: MouseEvent) {
+    const point = markedPoint(line, event.clientX, event.clientY);
+    if (!point?.over) return;
+    const items = (this.markedRecords.get(this.markedKey(point.root, point.workspaceId, point.path))?.diagnostics ?? []).filter(item => covers(item.range, point.line, point.character));
+    const request = this.hoverRequest, font = getComputedStyle(point.element).fontFamily || 'monospace';
+    this.hoverTimer = setTimeout(() => {
+      if (items.length) this.showTooltip(diagnosticText(items), event.clientX, event.clientY, font);
+      else void this.shownHover(point, request, event.clientX, event.clientY, font);
+    }, 250);
+  }
+  private async shownHover(point: ShownPoint, request: number, x: number, y: number, font: string) {
+    const { workspaceId } = point, editor = nativeEditors(this.hostId)[0];
     try {
-      this.workspaces.add(pane.workspaceId);
-      const response = await this.api.inspect({ kind: 'hover', workspaceId: pane.workspaceId, editorId: this.editorId, path: point.path, buffers: workspaceBuffers(this.hostId, pane.workspaceId), position: { line: point.line, character: point.character }, disk: this.disk(pane.workspaceId, point.path), shown: [{ line: point.line, text: point.cell.content }] });
+      this.workspaces.add(workspaceId);
+      const response = await this.api.inspect({ kind: 'hover', workspaceId, editorId: this.editorId, path: point.path, buffers: workspaceBuffers(this.hostId, workspaceId), position: { line: point.line, character: point.character }, disk: this.disk(workspaceId, point.path), shown: [{ line: point.line, text: point.text }] });
       // Tooltip code takes its highlight classes from an editor's state; without an open editor the bundled parsers color it.
       const highlighter = response.hover && editor ? await editorHighlighter(() => editor.view.state) : undefined;
       if (this.stopped || request !== this.hoverRequest || !response.hover) return;
-      this.showTooltip('', x, y, diffFont(point.surface));
+      this.showTooltip('', x, y, font);
       this.appendBlocks(response.hover, highlighter);
       this.positionTooltip(x, y);
     } catch { /* Background mouseovers must not interrupt reading the diff or produce repeated error toasts. */ }
@@ -325,8 +369,12 @@ export class Intelligence {
       if (record.pending || Date.now() - record.changed < 350 || Date.now() - record.checked < 1000 || !binding.element.getClientRects().length) continue;
       void this.check(record);
     }
-    const surfaces = this.tickDiffs();
-    for (const workspace of this.workspaces) if (!bindings.some(binding => binding.pane.workspaceId === workspace) && !surfaces.some(surface => surface.pane.workspaceId === workspace)) {
+    this.diffFiles.clear();
+    const surfaces = this.tickDiffs(), files = this.tickMarked();
+    // Checks start once every workspace's files are known, so each request keeps all of them open.
+    for (const record of this.diffRecords.values()) if (record.shown.length && !record.pending && Date.now() - record.checked >= 1000) void this.checkDiff(record, () => this.paintDiffs());
+    for (const record of this.markedRecords.values()) if (record.shown.length && !record.pending && Date.now() - record.checked >= 1000) void this.checkDiff(record, () => this.paint());
+    for (const workspace of this.workspaces) if (!bindings.some(binding => binding.pane.workspaceId === workspace) && !surfaces.some(surface => surface.pane.workspaceId === workspace) && !files.some(file => file.workspaceId === workspace)) {
       this.workspaces.delete(workspace); void this.api.release({ workspaceId: workspace, editorId: this.editorId }).catch(() => {});
     }
   }
@@ -334,7 +382,6 @@ export class Intelligence {
   private tickDiffs() {
     const surfaces = diffSurfaces(this.hostId).filter(surface => surface.root.getClientRects().length > 0), seen = new Set<string>();
     let repaint = false;
-    this.diffFiles.clear();
     for (const surface of surfaces) {
       if (this.diffModels.get(surface.root) !== surface.model) repaint = true;
       for (const file of visibleFiles(surface)) {
@@ -353,24 +400,48 @@ export class Intelligence {
       }
     }
     for (const key of this.diffRecords.keys()) if (!seen.has(key)) { this.diffRecords.delete(key); repaint = true; }
-    // Checks start once every workspace's files are known, so each request keeps all of them open.
-    for (const record of this.diffRecords.values()) if (record.shown.length && !record.pending && Date.now() - record.checked >= 1000) void this.checkDiff(record);
     if (repaint) this.paintDiffs();
     return surfaces;
   }
-  private async checkDiff(record: DiffRecord) {
+  private markedKey(root: HTMLElement, workspaceId: string, path: string) {
+    let id = this.rootIds.get(root);
+    if (id === undefined) { id = this.nextRoot++; this.rootIds.set(root, id); }
+    return `${id}\n${workspaceId}\n${path}`;
+  }
+  // Checks the files that marked code shows on screen, like the files of a diff. Its squiggles are highlights on the
+  // line's own text, so they need no layer.
+  private tickMarked() {
+    const files = markedFiles(this.hostId), seen = new Set<string>();
+    let repaint = false;
+    this.markedRoots = new Set(files.map(file => file.root));
+    for (const file of files) {
+      const { root, workspaceId, path } = file, key = this.markedKey(root, workspaceId, path);
+      seen.add(key);
+      let record = this.markedRecords.get(key);
+      if (!record) { record = { root, workspaceId, path, shown: [], signature: '', checked: 0, pending: false, diagnostics: [] }; this.markedRecords.set(key, record); }
+      const shown = shownOf(file.lines), signature = JSON.stringify(shown);
+      if (signature !== record.signature) { record.shown = shown; record.signature = signature; if (record.diagnostics.length) repaint = true; record.diagnostics = []; record.checked = 0; }
+      if (record.shown.length) this.diffFiles.set(workspaceId, [...this.diffFiles.get(workspaceId) ?? [], path]);
+    }
+    for (const [key, record] of this.markedRecords) if (!seen.has(key)) { this.markedRecords.delete(key); if (record.diagnostics.length) repaint = true; }
+    if (repaint) this.paint();
+    return files;
+  }
+  private async checkDiff(record: DiffRecord, repaint: () => void) {
     const { workspaceId, path, shown, signature } = record;
     record.pending = true; record.checked = Date.now();
     try {
       this.workspaces.add(workspaceId);
       const response = await this.api.inspect({ kind: 'diagnostics', workspaceId, editorId: this.editorId, path, buffers: workspaceBuffers(this.hostId, workspaceId), position: { line: 0, character: 0 }, disk: this.disk(workspaceId, path), shown });
       if (this.stopped || record.signature !== signature) return;
-      record.diagnostics = response.diagnostics; record.error = ''; this.paintDiffs();
+      record.diagnostics = response.diagnostics; record.error = ''; repaint();
     } catch (error) {
-      record.diagnostics = []; this.paintDiffs();
-      const message = error instanceof Error ? error.message : String(error);
-      if (!this.stopped && message !== record.error && !/No LSP covers|Missing .paseo\/lsp.json/.test(message)) this.notify(message, true);
+      record.diagnostics = []; repaint();
+      const message = error instanceof Error ? error.message : String(error), uncovered = /No LSP covers|Missing .paseo\/lsp.json/.test(message);
+      if (!this.stopped && message !== record.error && !uncovered) this.notify(message, true);
       record.error = message;
+      // A file that no server covers is asked about again every 30 seconds, not every second.
+      if (uncovered) record.checked = Date.now() + 29_000;
     } finally { record.pending = false; }
   }
   // Squiggles and the Ctrl/Cmd link underline sit in a layer over the diff's canvas; the canvas has no text to highlight.
@@ -430,6 +501,18 @@ export class Intelligence {
             highlights[diagnostic.severity - 1].add(range);
           }
         } catch { /* A server range may refer to text that has since changed. */ }
+      }
+    }
+    // Marked lines keep their squiggles only while they still show the text that was checked.
+    for (const { root, workspaceId, path, shown, diagnostics } of this.markedRecords.values()) {
+      if (!diagnostics.length || !root.isConnected) continue;
+      const texts = new Map(shown.map(item => [item.line, item.text]));
+      for (const line of markedLines(root, this.hostId, workspaceId, path)) {
+        if (texts.get(line.line) !== line.text) continue;
+        for (const diagnostic of diagnostics) {
+          const span = lineSpan(diagnostic.range, line.line, line.text.length), range = span && textRange(line.element, span.from, span.to);
+          if (range) highlights[diagnostic.severity - 1].add(range);
+        }
       }
     }
     highlights.forEach((highlight, index) => CSS.highlights.set(`${this.id}-${index + 1}`, highlight));

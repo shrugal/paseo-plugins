@@ -9,6 +9,7 @@ import type { EditorApi, Target } from '../shared/contracts.ts';
 import { setResults, clearResults, getHistory, setHistory, appendHistory } from './results.ts';
 import { surfaceAt, workspaceBuffers } from './diff.ts';
 import { diffPoint, wordAt, type DiffPoint } from './diff-layout.ts';
+import { markedAt, markedPoint, markedScope, type MarkedPoint } from './marked.ts';
 
 export type Pane = {
   serverId: string; workspaceId: string; target: { kind: string; path?: string };
@@ -60,11 +61,18 @@ export class NativeNavigation {
   private sidePress?: number;
   // The diff has no caret, so F12 there looks up the last character clicked in it.
   private diffClicks = new WeakMap<HTMLElement, DiffPoint>();
-  constructor(private api: EditorApi, readonly hostId: string, private openResults: (workspaceId: string) => void, public notify: (message: string, error?: boolean) => void, private openDiff: (workspaceId: string) => void = () => {}) {
+  // Marked code has no caret either: F12 looks up the last character clicked in a root, or with nothing focused the
+  // last one clicked anywhere.
+  private markedClicks = new WeakMap<HTMLElement, MarkedPoint>();
+  private lastMarked?: MarkedPoint;
+  // A Cmd/Ctrl-click this adapter follows in marked code, whose mouse and click events the page must not see.
+  private claimed = false;
+  constructor(private api: EditorApi, readonly hostId: string, private openResults: (workspaceId: string) => void, public notify: (message: string, error?: boolean) => void, private openDiff: (workspaceId: string) => void = () => {}, private openFile?: (workspaceId: string, path: string, line: number) => void) {
     document.addEventListener('keydown', this.key, true);
     document.addEventListener('pointerdown', this.diffPointer, true);
     document.addEventListener('mousedown', this.mouse, true);
     document.addEventListener('mouseup', this.mouseUp, true);
+    document.addEventListener('click', this.click, true);
   }
   colors?: IntelligenceColors;
   update(api: EditorApi, notify: (message: string, error?: boolean) => void) { this.api = api; this.notify = notify; }
@@ -82,7 +90,7 @@ export class NativeNavigation {
     const step = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ['ArrowLeft', 'ArrowRight'].includes(event.key) ? (event.key === 'ArrowLeft' ? -1 : 1)
       : mac && event.ctrlKey && !event.altKey && !event.metaKey && ['-', '_'].includes(event.key) ? (event.shiftKey ? 1 : -1) : 0;
     if (step) {
-      const workspaceId = this.binding(event)?.pane.workspaceId ?? surfaceAt(this.hostId, event.target)?.pane.workspaceId;
+      const workspaceId = this.binding(event)?.pane.workspaceId ?? surfaceAt(this.hostId, event.target)?.pane.workspaceId ?? markedScope(this.hostId, event.target)?.workspaceId;
       if (!workspaceId || !this.travelBy(workspaceId, step)) return;
       event.preventDefault(); event.stopImmediatePropagation(); return;
     }
@@ -93,24 +101,47 @@ export class NativeNavigation {
     if (event.key !== 'F12' || event.altKey || event.ctrlKey || event.metaKey) return;
     const binding = this.binding(event);
     const surface = binding ? undefined : surfaceAt(this.hostId, event.target), clicked = surface && this.diffClicks.get(surface.root);
-    if (!binding && !clicked) return;
+    const marked = binding || surface ? undefined : this.markedClick(event.target);
+    if (!binding && !clicked && !marked) return;
     event.preventDefault(); event.stopImmediatePropagation();
     const kind = event.shiftKey ? 'references' : 'definition';
-    void (binding ? this.navigate(binding, kind) : this.navigateDiff({ ...clicked!, surface: surface! }, kind));
+    void (binding ? this.navigate(binding, kind) : clicked ? this.navigateDiff({ ...clicked, surface: surface! }, kind) : this.navigateMarked(marked!, kind));
   };
+  private markedClick(target: EventTarget | null) {
+    const scope = markedScope(this.hostId, target);
+    if (scope) return this.markedClicks.get(scope.root);
+    return target === document.body && this.lastMarked?.root.isConnected ? this.lastMarked : undefined;
+  }
   // Cmd/Ctrl-click in the diff looks up a definition; a plain click marks the character F12 looks up. Paseo starts its
   // text selection on pointerdown, so this listens there.
   private diffPointer = (event: PointerEvent) => {
+    this.claimed = false;
     if (event.button !== 0) return;
-    const surface = surfaceAt(this.hostId, event.target); if (!surface) return;
+    const surface = surfaceAt(this.hostId, event.target); if (!surface) { this.markedPointer(event); return; }
     const point = diffPoint(surface, event.clientX, event.clientY);
     if (!(event.metaKey || event.ctrlKey)) { if (point) this.diffClicks.set(surface.root, point); else this.diffClicks.delete(surface.root); return; }
     if (!point?.over) return;
     event.preventDefault(); event.stopImmediatePropagation(); void this.navigateDiff(point, 'definition');
   };
+  // In marked code the plugin's own handlers may act on a click, so a Cmd/Ctrl-click on a word is taken from them.
+  private markedPointer(event: PointerEvent) {
+    const line = markedAt(this.hostId, event.target), point = line && markedPoint(line, event.clientX, event.clientY);
+    if (!line) return;
+    if (!(event.metaKey || event.ctrlKey)) {
+      if (point?.over) { this.markedClicks.set(line.root, point); this.lastMarked = point; } else this.markedClicks.delete(line.root);
+      return;
+    }
+    if (!point?.over || !wordAt(point.text, point.character)) return;
+    this.claimed = true; event.preventDefault(); event.stopImmediatePropagation(); void this.navigateMarked(point, 'definition');
+  }
+  private click = (event: MouseEvent) => {
+    if (!this.claimed) return;
+    this.claimed = false; event.preventDefault(); event.stopImmediatePropagation();
+  };
   private mouse = (event: MouseEvent) => {
+    if (this.claimed && event.button === 0) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     if (event.button === 3 || event.button === 4) {
-      const workspaceId = this.binding(event)?.pane.workspaceId ?? surfaceAt(this.hostId, event.target)?.pane.workspaceId;
+      const workspaceId = this.binding(event)?.pane.workspaceId ?? surfaceAt(this.hostId, event.target)?.pane.workspaceId ?? markedScope(this.hostId, event.target)?.workspaceId;
       this.sidePress = workspaceId ? event.button : undefined; if (!workspaceId) return;
       event.preventDefault(); event.stopImmediatePropagation(); this.travelBy(workspaceId, event.button === 3 ? -1 : 1); return;
     }
@@ -121,7 +152,10 @@ export class NativeNavigation {
     event.preventDefault(); event.stopImmediatePropagation(); void this.navigate(binding, 'definition');
   };
   // Browsers navigate their own history on the side buttons' mouseup unless it is cancelled.
-  private mouseUp = (event: MouseEvent) => { if (event.button === this.sidePress) { this.sidePress = undefined; event.preventDefault(); } };
+  private mouseUp = (event: MouseEvent) => {
+    if (this.claimed && event.button === 0) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    if (event.button === this.sidePress) { this.sidePress = undefined; event.preventDefault(); }
+  };
   private async destination(pane: Pane, target: SymbolTarget) {
     if (this.stopped) return;
     const found = new Promise<Binding>((resolve, reject) => {
@@ -283,6 +317,24 @@ export class NativeNavigation {
       origin: () => ({ path: point.path, range: { start: position, end: position } }), unchanged: () => true,
     }, kind);
   }
+  // Marked code is looked up like a line of the diff. A jump opens through the Paseo pane around the code, or as a file
+  // tab of its workspace when the code is not inside one.
+  async navigateMarked(point: MarkedPoint, kind: 'definition' | 'references') {
+    const position = { line: point.line, character: point.character }, word = wordAt(point.text, point.character);
+    const found = nativePane(point.root);
+    const pane: Pane = found && found.serverId === this.hostId && found.workspaceId === point.workspaceId ? found : {
+      serverId: this.hostId, workspaceId: point.workspaceId, target: { kind: 'marked' },
+      openFileInWorkspace: ({ location }) => {
+        if (!this.openFile) throw new Error('Paseo cannot open files from here.');
+        this.openFile(point.workspaceId, location.path, location.lineStart);
+      },
+    };
+    await this.find({
+      pane, path: point.path, position, symbol: word ? point.text.slice(word.from, word.to) : '',
+      input: () => ({ buffers: workspaceBuffers(this.hostId, point.workspaceId), disk: [point.path], shown: [{ line: point.line, text: point.text }] }),
+      origin: () => ({ path: point.path, range: { start: position, end: position } }), unchanged: () => true,
+    }, kind);
+  }
   private async find(source: { pane: Pane; path: string; position: Target['range']['start']; symbol: string; input(): Pick<Parameters<EditorApi['lookup']>[0], 'buffers' | 'disk' | 'shown'>; origin(): Target; unchanged(): boolean }, kind: 'definition' | 'references') {
     if (this.stopped || this.busy) return;
     this.busy = true; const request = ++this.request;
@@ -312,7 +364,7 @@ export class NativeNavigation {
   }
   async dispose() {
     this.stopped = true; this.request++; for (const cancel of [...this.pending]) cancel();
-    document.removeEventListener('keydown', this.key, true); document.removeEventListener('pointerdown', this.diffPointer, true); document.removeEventListener('mousedown', this.mouse, true); document.removeEventListener('mouseup', this.mouseUp, true);
+    document.removeEventListener('keydown', this.key, true); document.removeEventListener('pointerdown', this.diffPointer, true); document.removeEventListener('mousedown', this.mouse, true); document.removeEventListener('mouseup', this.mouseUp, true); document.removeEventListener('click', this.click, true);
     clearResults(this.hostId);
     await Promise.all([...this.sessions].map(workspaceId => this.api.release({ workspaceId, editorId: this.editorId }).catch(() => {})));
   }

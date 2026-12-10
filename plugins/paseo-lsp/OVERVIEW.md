@@ -6,6 +6,8 @@ Open file editors show LSP error/warning squiggles with mouseover messages. Unsa
 
 Paseo’s diff viewer gets the same lookups on the lines of a file’s new side. Cmd/Ctrl-click a symbol to go to its definition, or click it and press F12 or Shift+F12. Hovering shows its documentation, and holding Cmd/Ctrl underlines it once its definition resolves. Errors and warnings show as squiggles, checked about once per second for the files on screen. The diff shows files as Git sees them, so the language server reads a file from disk unless an editor has it open, and a line counts only while its text still matches that file: removed lines, lines of an older commit and lines that an unsaved editor has changed get no lookups and no squiggles. Back and forward return to the file and line where a jump started, not to the diff.
 
+Code that other plugins show gets the same lookups when they mark it for this plugin, as the GitLab plugin does in its merge request diffs: hover documentation, Cmd/Ctrl-click, F12 and Shift+F12 after a click, the Cmd/Ctrl underline and squiggles, on the lines that still match the file. A Cmd/Ctrl-click on a symbol there is this plugin's and does not reach the other plugin. See [Code in other plugins](#code-in-other-plugins).
+
 Press **F2** in a native editor to rename a symbol. Enter the new name or cancel with Escape. Rename opens affected files in native tabs and checks their current buffers. For changes across files, review the proposed diffs in a confirmation dialog or open the diff tab before confirming or canceling. Confirmed edits enter the native editor buffers. Saving follows Paseo’s normal behavior, including autosave when enabled; undo is per file. External targets, file operations, conflicting panes, stale buffers and invalid edits fail before applying changes. Rename is limited to 30 affected files and the existing buffer limits.
 
 The **Outline** tab in the Explorer lists the symbols of the file in the focused pane as a tree with an icon for each kind; open it with **Show outline** in the Command Center. It follows the file you work in and keeps the last file while an agent or terminal has focus. Unsaved edits show half a second after typing pauses, the symbol that holds the cursor is marked, and folded symbols stay folded while edits move them. Press a symbol to select its name in the editor.
@@ -74,3 +76,28 @@ Verified on Paseo 0.15.0 on Linux with Python navigation, references, diagnostic
 Workspace-external dependency locations are omitted and counted. A navigation request allows up to 30 buffers, 2 MiB per file and 8 MiB total, and returns up to 500 results. Lookups time out after 30 seconds; sessions expire after five idle minutes. Only basedpyright and TypeScript have been verified. Configured server executables are trusted host programs, and this plugin does not sandbox them.
 
 Definition and usage jumps retain per-host/workspace browser-style history in Refs. Alt+Left goes back; Alt+Right goes forward while focus is in an editor. On macOS, Ctrl+- and Ctrl+Shift+- do the same. The mouse back and forward buttons work while the pointer is over an editor. Click any history location to revisit it. New jumps after going back replace the forward trail. Successful jumps preserve the source selection; failed or empty lookups add no history. History lasts until the plugin disconnects/reloads. Locations are line/column snapshots, so edits can move their meaning or make them unavailable.
+
+## Code in other plugins
+
+A plugin that shows code of a workspace file, such as a diff or a file at another revision, can let this plugin look up its symbols by marking the code with `data-lsp-*` attributes. Nothing is registered and nothing is imported; without this plugin, or on iOS and Android, the marks do nothing.
+
+```html
+<div data-lsp-code="1" data-lsp-host="HOST_ID" data-lsp-workspace="WORKSPACE_ID">
+  <section data-lsp-path="src/greet.ts">
+    <div><span>42</span><span data-lsp-line="42">export function greet(name: string) {</span></div>
+    <div><span>−</span><span>  return "hi";</span></div>
+    <div><span>43</span><span data-lsp-line="43">  return `hi ${name}`;</span></div>
+  </section>
+</div>
+```
+
+- `data-lsp-code` marks the root and gives the version of this contract, `1`. Only lines inside a root count, and roots of other versions are ignored.
+- `data-lsp-host` is the host's ID (`host.id` in a panel's props), `data-lsp-workspace` the workspace's ID, and `data-lsp-path` the file's path relative to the workspace, with `/` separators. Each is read from the line or the closest element above it that has it, up to the line's root, so they can sit on the root, on an element per file, or on the line.
+- `data-lsp-line` marks the element that holds one line and gives its number, counting from 1. The element's text must be exactly that line: put line numbers, `+`/`−` signs, placeholders and widgets in other elements, and keep tabs as tabs. Spans inside the line, for syntax colors, and wrapping are fine.
+- Mark only lines of the file you name. A diff marks its new side, added and context lines; removed lines stay unmarked. A line may be marked twice, as in a side-by-side diff, but only with the same text.
+- You do not need to check that the code is the file's current version. Requests send the marked text, and the language server answers only for lines that still match the file on disk, or in an open editor; other lines get no lookups and no squiggles.
+- Never let content you did not write carry `data-lsp-*` attributes, such as HTML rendered from Markdown.
+
+From React Native, `dataSet` renders data attributes on the web: `<Text dataSet={{ lspLine: 42 }}>` becomes `data-lsp-line="42"`. React Native's types do not declare `dataSet`, so cast the props.
+
+Lookups and squiggles cover the marked files with a line on screen. A plain click remembers the character that F12 and Shift+F12 look up. A Cmd/Ctrl-click on a word is taken before the page's own handlers see its pointer, mouse and click events; every other click reaches them. A jump opens through the Paseo pane around the code, or as a file tab of the workspace. Back and forward work while focus is inside a root and return to the marked file and line as a file tab. Completion, signature help and rename need an editor and are not offered.
