@@ -176,6 +176,21 @@ export function SearchPanel({
   const currentTarget = search.current === null ? undefined : session.targets()[search.current];
   const currentRow = currentTarget ? `${currentTarget.path}:${currentTarget.line}` : null;
   const rows = useMemo(() => resultRows(files, collapsed), [files, collapsed]);
+  // Rows have fixed heights, so the list computes its layout instead of measuring every row, which
+  // it would do again on each frame of resizing the Explorer.
+  const getItemLayout = useMemo(() => {
+    const offsets: number[] = [];
+    let offset = 0;
+    for (const row of rows) {
+      offsets.push(offset);
+      offset += rowHeight(row, compact);
+    }
+    return (_data: ArrayLike<Row> | null | undefined, index: number) => ({
+      index,
+      offset: offsets[index] ?? offset,
+      length: rows[index] ? rowHeight(rows[index], compact) : 0,
+    });
+  }, [rows, compact]);
   const total = useMemo(() => countMatches(files), [files]);
   const allCollapsed = files.length > 0 && files.every((file) => collapsed.has(file.path));
   const matchBackground = withAlpha(colors.statusWarning, 0.32, "rgba(234, 179, 8, 0.32)");
@@ -184,11 +199,14 @@ export function SearchPanel({
     () => ({ colors, compact, store, matchBackground, currentBackground, currentRow, openMatch, toggleFile }),
     [colors, compact, store, matchBackground, currentBackground, currentRow, openMatch, toggleFile],
   );
+  const renderRow = useCallback(
+    ({ item }: { item: Row }) => <ResultRow row={item} context={rowContext} />,
+    [rowContext],
+  );
   const padding = compact ? 12 : 8;
   const control = compact ? 36 : 26;
 
   const list = useRef<NativeFlatList<Row>>(null);
-  const retried = useRef<number | null>(null);
   const currentIndex = currentRow
     ? rows.findIndex((row) => row.kind === "match" && rowKey(row) === `m:${currentRow}`)
     : -1;
@@ -323,17 +341,11 @@ export function SearchPanel({
           ref={list}
           data={rows}
           keyExtractor={rowKey}
-          renderItem={({ item }) => <ResultRow row={item} context={rowContext} />}
-          initialNumToRender={40}
-          maxToRenderPerBatch={60}
-          windowSize={12}
-          onScrollToIndexFailed={({ index, averageItemLength }) => {
-            // Rows far off screen are not laid out yet: jump near the row, then to it once.
-            list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
-            if (retried.current === index) return;
-            retried.current = index;
-            setTimeout(() => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false }), 60);
-          }}
+          renderItem={renderRow}
+          getItemLayout={getItemLayout}
+          initialNumToRender={30}
+          maxToRenderPerBatch={40}
+          windowSize={5}
           style={{ flex: 1, minHeight: 0 }}
           contentContainerStyle={{ paddingBottom: padding }}
         />
@@ -543,6 +555,10 @@ interface RowContext {
   toggleFile(path: string): void;
 }
 
+/** Each row's fixed height, which the list's layout relies on. */
+const rowHeight = (row: Row, compact: boolean) =>
+  row.kind === "file" ? (compact ? 40 : 24) : compact ? 36 : 22;
+
 const rowKey = (row: Row) =>
   row.kind === "file" ? `f:${row.file.path}` : `m:${row.file.path}:${row.match.line}`;
 
@@ -589,7 +605,7 @@ function FileRow({
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
-        minHeight: compact ? 40 : 24,
+        height: rowHeight({ kind: "file", file, collapsed }, compact),
         paddingLeft: compact ? 10 : 6,
         paddingRight: compact ? 12 : 8,
         backgroundColor: hovered ? colors.surface1 : "transparent",
@@ -631,7 +647,7 @@ function MatchRow({ file, match, context }: { file: FileMatches; match: Match; c
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: compact ? 36 : 22,
+        height: rowHeight({ kind: "match", file, match }, compact),
         paddingLeft: compact ? 30 : 24,
         paddingRight: compact ? 12 : 8,
         backgroundColor: current ? context.currentBackground : hovered ? colors.surface1 : "transparent",
