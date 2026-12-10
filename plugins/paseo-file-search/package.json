@@ -1,0 +1,41 @@
+{
+  "name": "paseo-file-search",
+  "version": "0.1.0",
+  "description": "Searches the text of a workspace's files from Paseo's Explorer, with Ctrl/Cmd+Shift+F.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shrugal/paseo-plugins.git",
+    "directory": "plugins/paseo-file-search"
+  },
+  "homepage": "https://github.com/shrugal/paseo-plugins/tree/main/plugins/paseo-file-search#readme",
+  "bugs": {
+    "url": "https://github.com/shrugal/paseo-plugins/issues"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/",
+    "assets/icon.png"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./test/loader.mjs --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@getpaseo/highlight": "0.20.1"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "0.20.1",
+    "@getpaseo/plugin": "0.20.1"
+  }
+}

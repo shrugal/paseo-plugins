@@ -17,6 +17,7 @@ paseo plugin add git:shrugal/paseo-plugins:plugins/<name>
 | [`plugins/paseo-plugin-sync`](plugins/paseo-plugin-sync)     | Keeps plugins and their settings in sync across linked hosts           |
 | [`plugins/paseo-quick-chat`](plugins/paseo-quick-chat)       | Chats without a project, with a host dropdown; copy of 5h0ov's plugin  |
 | [`plugins/paseo-lsp`](plugins/paseo-lsp)                     | Language servers in Paseo's own editor; copy of emosenkis's LSP plugin |
+| [`plugins/paseo-file-search`](plugins/paseo-file-search)     | Searches file contents from the Explorer with Ctrl/Cmd+Shift+F         |
 
 Use `--ref <branch|tag|commit>` to pick a version for the first install.
 
