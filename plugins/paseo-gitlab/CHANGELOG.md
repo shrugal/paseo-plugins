@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The MR diff and the repository's commit and compare diffs mark their new-side lines for the LSP plugin, which adds hover documentation, go to definition, references and squiggles to them when the workspace is a checkout of the project.
+
 ### Removed
 
 - The event router, subscriptions, the coordinator, `gitlab snapshot`, `gitlab daemon`, the `routing-gitlab-events` skill and the event settings. They were built on `paseo-fleet-kit` and the channels protocol, which this repository no longer carries. The MCP server drops `gitlab_subscribe`, `gitlab_unsubscribe`, `gitlab_list_subscriptions` and `gitlab_set_coordinator`.

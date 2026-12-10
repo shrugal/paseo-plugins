@@ -27,7 +27,7 @@ import {
   usePendingComments,
 } from "../review-store";
 import { setViewed, useReviewedAt, useViewed } from "../viewed-store";
-import { diffsKey, FileDiff, fileKey, useLocalFile, type DiffView } from "./changes";
+import { diffsKey, FileDiff, fileKey, useCodeMarks, useLocalFile, type DiffView } from "./changes";
 import { agentMessage, type CodeSelection } from "./code-comment";
 import { Button, Centered, errorText, HostContext, IconButton } from "./common";
 import { ProjectContext } from "./composer-tools";
@@ -700,6 +700,7 @@ function ReviewDiff({ target, ui, onPickOther }: { target: ItemRef; ui: Ui; onPi
   const agents = useWorkspaceAgents(ui.workspaceId);
   const actions = useNoteActions(target, detail.data);
   const localFile = useLocalFile(ui.workspaceId, target.projectPath);
+  const marks = useCodeMarks(ui, target.projectPath);
   const review = reviewKey(target);
   const allPending = usePendingComments(review);
   const pending = allPending.filter((comment) => (comment.scope ?? "mr") === scopeKey);
@@ -1067,6 +1068,7 @@ function ReviewDiff({ target, ui, onPickOther }: { target: ItemRef; ui: Ui; onPi
                       file,
                       headSha === data.diffRefs?.headSha ? data.sourceBranch : null,
                     )}
+                    marks={marks}
                     ui={ui}
                   />
                 </View>
@@ -1113,14 +1115,14 @@ export function DiffPanel(props: PluginWorkspacePanelProps) {
   );
 }
 
-function DiffPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
+function DiffPanelContent({ theme, workspaceId, host: paseoHost }: PluginWorkspacePanelProps) {
   const styles = useStyles(theme);
   const readStatus = useRpc(authStatusRpc);
   const status = useQuery({ queryKey: STATUS_KEY, queryFn: () => readStatus({}), staleTime: 5 * 60_000 });
   const target = useDiffTarget(workspaceId);
   const [picking, setPicking] = useState(false);
   const host = status.data?.connected ? status.data.host : "";
-  const ui: Ui = { theme, styles, host, workspaceId };
+  const ui: Ui = { theme, styles, host, workspaceId, paseoHostId: paseoHost.id };
 
   let body: React.ReactNode;
   if (status.isPending) {

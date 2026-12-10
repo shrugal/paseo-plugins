@@ -32,7 +32,7 @@ export function GitLabPanel(props: PluginWorkspacePanelProps) {
   );
 }
 
-function GitLabPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
+function GitLabPanelContent({ theme, workspaceId, host: paseoHost }: PluginWorkspacePanelProps) {
   const styles = useStyles(theme);
   const readStatus = useRpc(authStatusRpc);
   const readLists = useRpc(listsRpc);
@@ -101,7 +101,7 @@ function GitLabPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
         focusPath={top.focusPath}
         onBack={back}
         onOpenWide={() => openDiff(workspaceId, top.ref)}
-        ui={{ theme, styles, host: status.data.host, workspaceId }}
+        ui={{ theme, styles, host: status.data.host, workspaceId, paseoHostId: paseoHost.id }}
       />
     );
   } else if (top?.kind === "pipeline") {

@@ -71,7 +71,13 @@ import {
 import { workspaceKey } from "./workspace-card";
 import { FONT, type Styles } from "./styles";
 
-export type Ui = { theme: PluginTheme; styles: Styles; host: string; workspaceId: string };
+export type Ui = {
+  theme: PluginTheme;
+  styles: Styles;
+  host: string;
+  workspaceId: string;
+  paseoHostId?: string;
+};
 
 export interface NoteActions {
   reply: (discussionId: string, body: string) => Promise<unknown>;

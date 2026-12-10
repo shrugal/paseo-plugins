@@ -170,6 +170,11 @@ The diff supports:
   the head commit.
 - **Open the local file** from its header, when the workspace is a checkout of the
   project — at the first change when it is on the MR's branch.
+- **Language server lookups** with the LSP plugin, when the workspace is a checkout
+  of the project: hover documentation, Cmd/Ctrl-click and F12 to go to a definition,
+  Shift+F12 for references, and squiggles, on the new-side lines that still match
+  the local file. The diff marks its lines for the LSP plugin's "Code in other
+  plugins" contract.
 - **Viewed** per file, remembered by a fingerprint of the diff so the mark lapses
   by itself when a new push changes that file; a counter in the header and an
   **Unviewed** filter in the tree.
@@ -258,8 +263,9 @@ Browse the project itself in the main area, the way GitLab's repository pages wo
   **compare**, **create a merge request** from a branch, create a new branch, and
   delete one (with confirmation; protected and default branches are safe).
 
-Commit and compare diffs offer **Open the local file** like the MR diff; a compare
-opens at the first change when the workspace is on that branch.
+Commit and compare diffs offer **Open the local file** and the LSP plugin's lookups
+like the MR diff; a compare opens at the first change when the workspace is on that
+branch.
 
 ## Working with agents
 

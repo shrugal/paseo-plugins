@@ -42,6 +42,13 @@ const CODE_WRAP =
   Platform.OS === "web" ? ({ whiteSpace: "pre-wrap", wordBreak: "break-all" } as object) : null;
 const CODE_NOWRAP = Platform.OS === "web" ? ({ whiteSpace: "pre" } as object) : null;
 const PIN_LEFT = Platform.OS === "web" ? ({ position: "sticky", left: 0 } as object) : null;
+const LSP_CODE_VERSION = "1";
+
+export type CodeMarks = { hostId: string; workspaceId: string };
+
+function webData(data: Record<string, string | number> | null): object {
+  return Platform.OS === "web" && data ? { dataSet: data } : {};
+}
 
 export function diffsKey(ref: ItemRef) {
   return ["gitlab", "diffs", ref.projectPath, ref.iid] as const;
@@ -51,11 +58,7 @@ export function fileKey(file: DiffFile): string {
   return `${file.oldPath}\0${file.newPath}`;
 }
 
-export function useLocalFile(
-  workspaceId: string,
-  projectPath: string,
-): (file: DiffFile, headOf: string | null | undefined) => (() => void) | undefined {
-  const toast = useToast();
+function useCheckout(workspaceId: string) {
   const readWorkspace = useRpc(workspaceRpc);
   const directory = useWorkspace(workspaceId, (workspace) => workspace.directory);
   const workspace = useQuery({
@@ -63,7 +66,15 @@ export function useLocalFile(
     queryFn: () => readWorkspace({ directory: directory ?? "" }),
     enabled: Boolean(directory),
   });
-  const checkout = workspace.data?.checkout;
+  return workspace.data?.checkout;
+}
+
+export function useLocalFile(
+  workspaceId: string,
+  projectPath: string,
+): (file: DiffFile, headOf: string | null | undefined) => (() => void) | undefined {
+  const toast = useToast();
+  const checkout = useCheckout(workspaceId);
   return (file, headOf) => {
     if (checkout?.projectPath !== projectPath || file.deletedFile) {
       return undefined;
@@ -75,6 +86,13 @@ export function useLocalFile(
       }
     };
   };
+}
+
+export function useCodeMarks(ui: Ui, projectPath: string): CodeMarks | null {
+  const checkout = useCheckout(ui.workspaceId);
+  return Platform.OS === "web" && ui.paseoHostId && checkout?.projectPath === projectPath
+    ? { hostId: ui.paseoHostId, workspaceId: ui.workspaceId }
+    : null;
 }
 
 function inFile(discussion: Discussion, file: DiffFile): boolean {
@@ -100,11 +118,13 @@ function LineRow({
   selected,
   wrap,
   side,
+  codeLine,
   ui,
 }: {
   line: ShownLine;
   tokens: Token[];
   wrap: boolean;
+  codeLine?: number;
   side?: "old" | "new";
   onPress?: () => void;
   selected: boolean;
@@ -169,6 +189,7 @@ function LineRow({
       </Text>
       <Text
         selectable
+        {...webData(codeLine ? { lspLine: codeLine } : null)}
         style={[
           { ...cell, color: theme.colors.foreground, paddingRight: 8 },
           wrap ? [{ flex: 1 }, CODE_WRAP] : [{ flexGrow: 1, flexShrink: 0 }, CODE_NOWRAP],
@@ -395,6 +416,7 @@ export function FileDiff({
   viewed,
   loadFile,
   onOpenLocal,
+  marks = null,
   ui,
 }: {
   file: DiffFile;
@@ -412,6 +434,7 @@ export function FileDiff({
   viewed?: { value: boolean; onChange: (value: boolean) => void };
   loadFile?: () => Promise<string[] | null>;
   onOpenLocal?: () => void;
+  marks?: CodeMarks | null;
   ui: Ui;
 }) {
   const { styles, theme } = ui;
@@ -542,6 +565,7 @@ export function FileDiff({
         wrap={wrap}
         side={side}
         tokens={highlighted[index] ?? []}
+        codeLine={marks && line.kind !== "removed" && line.text ? (line.newLine ?? undefined) : undefined}
         selected={index >= low && index <= high && !line.folded}
         onPress={commentable && !line.folded ? () => pick(index) : undefined}
         ui={ui}
@@ -696,6 +720,16 @@ export function FileDiff({
               onLayout={(event) => setVisibleWidth(event.nativeEvent.layout.width)}
             >
               <View
+                {...webData(
+                  marks && !file.deletedFile
+                    ? {
+                        lspCode: LSP_CODE_VERSION,
+                        lspHost: marks.hostId,
+                        lspWorkspace: marks.workspaceId,
+                        lspPath: file.newPath,
+                      }
+                    : null,
+                )}
                 style={{
                   paddingVertical: 4,
                   minWidth: wrap ? undefined : visibleWidth || undefined,
@@ -751,6 +785,7 @@ export function ChangesView({
   });
   const actions = useNoteActions(itemRef, detail.data);
   const localFile = useLocalFile(ui.workspaceId, itemRef.projectPath);
+  const marks = useCodeMarks(ui, itemRef.projectPath);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const files = diffs.data?.files ?? [];
@@ -899,6 +934,7 @@ export function ChangesView({
             canSuggest={data.canPush}
             loadFile={loadFile(file)}
             onOpenLocal={localFile(file, data.sourceBranch)}
+            marks={marks}
             expanded={isOpen(file)}
             onToggle={() =>
               setExpanded((current) => {

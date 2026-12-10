@@ -24,7 +24,7 @@ import {
 import { AccountScope, useRpc } from "../account";
 import { useDiffTarget } from "../diff-target";
 import { openDiff } from "../plugin-client";
-import { FileDiff, fileKey, useLocalFile } from "./changes";
+import { FileDiff, fileKey, useCodeMarks, useLocalFile } from "./changes";
 import { Badge, Button, Centered, ConfirmButton, errorText, HostContext, IconButton } from "./common";
 import type { Ui } from "./detail";
 import { timeAgo } from "./format";
@@ -301,6 +301,7 @@ function DiffView({
   const readDiffs = useRpc(scopedDiffsRpc);
   const readFile = useRpc(fileLinesRpc);
   const localFile = useLocalFile(ui.workspaceId, projectPath);
+  const marks = useCodeMarks(ui, projectPath);
   const diffs = useQuery({
     queryKey: repoKey("diff", JSON.stringify(opened.scope)),
     queryFn: () => readDiffs(opened.scope),
@@ -381,6 +382,7 @@ function DiffView({
                       )
               }
               onOpenLocal={localFile(file, opened.branch)}
+              marks={marks}
               ui={ui}
             />
           ))}
@@ -1034,7 +1036,7 @@ function Repository({ projectPath, initialRef, ui }: { projectPath: string; init
   );
 }
 
-function RepositoryPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
+function RepositoryPanelContent({ theme, workspaceId, host: paseoHost }: PluginWorkspacePanelProps) {
   const styles = useStyles(theme);
   const readStatus = useRpc(authStatusRpc);
   const readWorkspace = useRpc(workspaceRpc);
@@ -1047,7 +1049,7 @@ function RepositoryPanelContent({ theme, workspaceId }: PluginWorkspacePanelProp
   });
   const target = useDiffTarget(workspaceId);
   const host = status.data?.connected ? status.data.host : "";
-  const ui: Ui = { theme, styles, host, workspaceId };
+  const ui: Ui = { theme, styles, host, workspaceId, paseoHostId: paseoHost.id };
   const checkout = workspace.data?.checkout ?? null;
   const projectPath = checkout?.projectPath ?? target?.projectPath ?? null;
   const initialRef = checkout?.branch ?? workspace.data?.defaultBranch ?? "HEAD";
