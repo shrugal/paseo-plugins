@@ -13,7 +13,11 @@ result opens the file in Paseo's own file tab at that line.
 - The filter button shows two fields for files to include and to exclude. Each takes globs separated
   by commas, such as `src, *.{ts,tsx}` or `*.min.js, vendor`. A glob without a leading `/` or `./`
   matches at any depth, and a folder name matches everything in it.
-- The summary row collapses or expands every file and searches again.
+- The summary row switches between a list of files and a tree of their folders, collapses and
+  expands the results, and searches again. In the tree the collapse button goes from everything open
+  to only the top level open, then to everything closed, and back. A new tab starts in the view you
+  picked last.
+- File rows look like those of the Files tab, with the same file icons.
 
 ## Word search
 

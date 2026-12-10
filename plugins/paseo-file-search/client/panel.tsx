@@ -1,6 +1,15 @@
 import { type PluginWorkspacePanelProps, useTabState, useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { FlatList, Icon, Shortcut, TextInput } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -13,10 +22,23 @@ import {
 } from "react-native";
 import { z } from "zod";
 import { MAX_MATCHES, type FileMatches, type Match, type SearchOptions } from "../shared/contract";
-import { colorScheme, withAlpha } from "./colors";
+import { colorScheme, mix, withAlpha } from "./colors";
+import { fileIconSvg } from "./file-icon";
 import { takeFocusRequest } from "./focus";
 import { openTarget } from "./jump";
-import { countMatches, plural, resultRows, splitPath, type Row } from "./results";
+import {
+  countMatches,
+  EXPANDED,
+  nextLevel,
+  plural,
+  resultRows,
+  splitPath,
+  toggleRow,
+  type Expansion,
+  type Level,
+  type Row,
+  type View as ResultsView,
+} from "./results";
 import { sameOptions, type Results, type Sessions } from "./session";
 import { buildSpans } from "./spans";
 import type { FileTokens, TokenStore } from "./tokens";
@@ -33,6 +55,7 @@ const panelStateSchema = z.object({
   include: z.string(),
   exclude: z.string(),
   filters: z.boolean(),
+  view: z.enum(["list", "tree"]).catch("list"),
 });
 
 type PanelState = z.infer<typeof panelStateSchema>;
@@ -45,7 +68,27 @@ const initialState: PanelState = {
   include: "",
   exclude: "",
   filters: false,
+  view: "list",
 };
+
+// A new Search tab starts in the view picked last on this device.
+const VIEW_KEY = "paseo-file-search:view";
+
+function lastView(): ResultsView {
+  try {
+    return globalThis.localStorage?.getItem(VIEW_KEY) === "tree" ? "tree" : "list";
+  } catch {
+    return "list";
+  }
+}
+
+function rememberView(view: ResultsView) {
+  try {
+    globalThis.localStorage?.setItem(VIEW_KEY, view);
+  } catch {
+    // Storage may be full or off; the tab keeps its view anyway.
+  }
+}
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 
@@ -81,7 +124,8 @@ export function SearchPanel({
 }: PluginWorkspacePanelProps & { sessions: Sessions }) {
   const colors = theme.colors;
   const compact = layout.compact;
-  const [state, setState] = useTabState(tab, panelStateSchema, initialState);
+  const defaults = useMemo(() => ({ ...initialState, view: lastView() }), []);
+  const [state, setState] = useTabState(tab, panelStateSchema, defaults);
   const stateRef = useRef(state);
   stateRef.current = state;
   const setStateRef = useRef(setState);
@@ -145,8 +189,8 @@ export function SearchPanel({
   }, [revision, workspaceId, update]); // `update` is stable.
 
   const results = search.results;
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => setCollapsed(new Set()), [search.id]);
+  const [expansion, setExpansion] = useState<Expansion>(EXPANDED);
+  useEffect(() => setExpansion(EXPANDED), [search.id]);
 
   const workspaceLayout = useWorkspaceLayout(workspaceId);
   // The row a click made current is on screen already; the list scrolls only for the word search keys.
@@ -167,19 +211,14 @@ export function SearchPanel({
     },
     [session, workspaceLayout, host.id, workspaceId],
   );
-  const toggleFile = useCallback((path: string) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (!next.delete(path)) next.add(path);
-      return next;
-    });
-  }, []);
+  const toggle = useCallback((key: string) => setExpansion((current) => toggleRow(current, key)), []);
 
   const files = useMemo(() => results?.files ?? [], [results]);
   const store = results ? session.tokens() : null;
   const currentTarget = search.current === null ? undefined : session.targets()[search.current];
   const currentRow = currentTarget ? `${currentTarget.path}:${currentTarget.line}` : null;
-  const rows = useMemo(() => resultRows(files, collapsed), [files, collapsed]);
+  const view = state.view;
+  const rows = useMemo(() => resultRows(files, view, expansion), [files, view, expansion]);
   // Rows have fixed heights, so the list computes its layout instead of measuring every row, which
   // it would do again on each frame of resizing the Explorer.
   const getItemLayout = useMemo(() => {
@@ -196,12 +235,37 @@ export function SearchPanel({
     });
   }, [rows, compact]);
   const total = useMemo(() => countMatches(files), [files]);
-  const allCollapsed = files.length > 0 && files.every((file) => collapsed.has(file.path));
+  const next = nextLevel(expansion.level, view, files);
   const matchBackground = withAlpha(colors.statusWarning, 0.32, "rgba(234, 179, 8, 0.32)");
   const currentBackground = withAlpha(colors.accent, 0.18, colors.surface2);
+  // The Files tab draws its chevrons in a fainter gray than muted text, and faint indent guides.
+  const chevronColor = mix(colors.foregroundMuted, colors.surface0, 0.35, colors.foregroundMuted);
+  const guideColor = withAlpha(colors.foreground, 0.11, colors.border);
   const rowContext = useMemo(
-    () => ({ colors, compact, store, matchBackground, currentBackground, currentRow, openMatch, toggleFile }),
-    [colors, compact, store, matchBackground, currentBackground, currentRow, openMatch, toggleFile],
+    () => ({
+      colors,
+      compact,
+      store,
+      matchBackground,
+      currentBackground,
+      chevronColor,
+      guideColor,
+      currentRow,
+      openMatch,
+      toggle,
+    }),
+    [
+      colors,
+      compact,
+      store,
+      matchBackground,
+      currentBackground,
+      chevronColor,
+      guideColor,
+      currentRow,
+      openMatch,
+      toggle,
+    ],
   );
   const renderRow = useCallback(
     ({ item }: { item: Row }) => <ResultRow row={item} context={rowContext} />,
@@ -211,9 +275,7 @@ export function SearchPanel({
   const control = compact ? 36 : 26;
 
   const list = useRef<NativeFlatList<Row>>(null);
-  const currentIndex = currentRow
-    ? rows.findIndex((row) => row.kind === "match" && rowKey(row) === `m:${currentRow}`)
-    : -1;
+  const currentIndex = currentRow ? rows.findIndex((row) => row.key === `m:${currentRow}`) : -1;
   useEffect(() => {
     if (currentIndex === -1 || search.current === clicked.current) return;
     list.current?.scrollToIndex({ index: currentIndex, viewPosition: 0.5, animated: true });
@@ -325,8 +387,14 @@ export function SearchPanel({
           linkError={search.linkError}
           colors={colors}
           size={control}
-          allCollapsed={allCollapsed}
-          onToggleAll={() => setCollapsed(allCollapsed ? new Set() : new Set(files.map((file) => file.path)))}
+          view={view}
+          next={next}
+          onToggleView={() => {
+            const other = view === "list" ? "tree" : "list";
+            rememberView(other);
+            update({ view: other });
+          }}
+          onExpand={() => setExpansion({ level: next, toggled: new Set() })}
           onRefresh={searchNow}
         />
       </View>
@@ -358,6 +426,12 @@ export function SearchPanel({
   );
 }
 
+const EXPAND_LABELS: Record<Level, string> = {
+  all: "Expand all",
+  first: "Collapse to the top level",
+  none: "Collapse all",
+};
+
 function Summary({
   results,
   searching,
@@ -366,8 +440,10 @@ function Summary({
   linkError,
   colors,
   size,
-  allCollapsed,
-  onToggleAll,
+  view,
+  next,
+  onToggleView,
+  onExpand,
   onRefresh,
 }: {
   results: Results | null;
@@ -377,8 +453,11 @@ function Summary({
   linkError: string | null;
   colors: Colors;
   size: number;
-  allCollapsed: boolean;
-  onToggleAll(): void;
+  view: ResultsView;
+  /** Where the expand button goes. */
+  next: Level;
+  onToggleView(): void;
+  onExpand(): void;
   onRefresh(): void;
 }) {
   if (!results && !searching && !linkError) return null;
@@ -395,13 +474,22 @@ function Summary({
           {text}
         </Text>
         {fileCount > 0 && (
-          <IconButton
-            icon={allCollapsed ? "ChevronsUpDown" : "ChevronsDownUp"}
-            label={allCollapsed ? "Expand all" : "Collapse all"}
-            onPress={onToggleAll}
-            colors={colors}
-            size={size}
-          />
+          <>
+            <IconButton
+              icon={view === "list" ? "ListTree" : "List"}
+              label={view === "list" ? "View as tree" : "View as list"}
+              onPress={onToggleView}
+              colors={colors}
+              size={size}
+            />
+            <IconButton
+              icon={next === "all" ? "ChevronsUpDown" : "ChevronsDownUp"}
+              label={EXPAND_LABELS[next]}
+              onPress={onExpand}
+              colors={colors}
+              size={size}
+            />
+          </>
         )}
         <IconButton icon="RotateCw" label="Search again" onPress={onRefresh} colors={colors} size={size} />
       </View>
@@ -553,18 +641,26 @@ interface RowContext {
   store: TokenStore | null;
   matchBackground: string;
   currentBackground: string;
+  chevronColor: string;
+  guideColor: string;
   /** `path:line` of the row the word search keys are on. */
   currentRow: string | null;
   openMatch(file: FileMatches, match: Match): void;
-  toggleFile(path: string): void;
+  toggle(key: string): void;
 }
+
+// The Files tab's tree: rows start 12 px in, each level 16 px further, with a 16 px icon and 8 px gaps.
+const TREE_PADDING = 12;
+const TREE_INDENT = 16;
+const TREE_ICON = 16;
+const TREE_GAP = 8;
+const indentOf = (depth: number) => TREE_PADDING + depth * TREE_INDENT;
 
 /** Each row's fixed height, which the list's layout relies on. */
 const rowHeight = (row: Row, compact: boolean) =>
-  row.kind === "file" ? (compact ? 40 : 24) : compact ? 36 : 22;
+  row.kind === "match" ? (compact ? 36 : 22) : compact ? 40 : 29;
 
-const rowKey = (row: Row) =>
-  row.kind === "file" ? `f:${row.file.path}` : `m:${row.file.path}:${row.match.line}`;
+const rowKey = (row: Row) => row.key;
 
 const noStore = () => () => undefined;
 
@@ -578,61 +674,158 @@ function useFileTokens(store: TokenStore | null, file: FileMatches): FileTokens 
 }
 
 const ResultRow = memo(function ResultRow({ row, context }: { row: Row; context: RowContext }) {
-  return row.kind === "file" ? (
-    <FileRow file={row.file} collapsed={row.collapsed} context={context} />
-  ) : (
-    <MatchRow file={row.file} match={row.match} context={context} />
-  );
+  if (row.kind === "folder") return <FolderRow row={row} context={context} />;
+  if (row.kind === "file") return <FileRow row={row} context={context} />;
+  return <MatchRow row={row} context={context} />;
 });
 
-function FileRow({
-  file,
-  collapsed,
+/** The lines that show which folder or file a row belongs to. */
+function Guides({ depth, color }: { depth: number; color: string }) {
+  return (
+    <>
+      {Array.from({ length: depth }, (_, level) => (
+        <View
+          key={level}
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: indentOf(level) + TREE_ICON / 2 - 0.5,
+            width: 1,
+            backgroundColor: color,
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
+// Lucide's chevron at the Files tab's thinner stroke, which the Icon component has no prop for.
+const chevronIcon = (color: string) => ({
+  svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+});
+
+function Chevron({ open, color }: { open: boolean; color: string }) {
+  const icon = useMemo(() => chevronIcon(color), [color]);
+  return (
+    <View
+      style={{
+        width: TREE_ICON,
+        height: TREE_ICON,
+        alignItems: "center",
+        justifyContent: "center",
+        transform: open ? [{ rotate: "90deg" }] : undefined,
+      }}
+    >
+      <Icon icon={icon} size={TREE_ICON} />
+    </View>
+  );
+}
+
+function FileIcon({ name }: { name: string }) {
+  const icon = useMemo(() => ({ svg: fileIconSvg(name) }), [name]);
+  return <Icon icon={icon} size={TREE_ICON} />;
+}
+
+function Count({ count, colors }: { count: number; colors: Colors }) {
+  return (
+    <View style={{ minWidth: 18, paddingHorizontal: 5, borderRadius: 9, backgroundColor: colors.surface2 }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 11, textAlign: "center" }}>{count}</Text>
+    </View>
+  );
+}
+
+/** A folder or file row, laid out like the Files tab's. */
+function TreeRow({
+  row,
+  label,
   context,
+  children,
 }: {
-  file: FileMatches;
-  collapsed: boolean;
+  row: Extract<Row, { kind: "folder" | "file" }>;
+  label: string;
   context: RowContext;
+  children(hovered: boolean): ReactNode;
 }) {
   const { colors, compact } = context;
   const [hovered, setHovered] = useState(false);
-  const [name, folder] = splitPath(file.path);
   return (
     <Pressable
-      onPress={() => context.toggleFile(file.path)}
+      onPress={() => context.toggle(row.key)}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       accessibilityRole="button"
-      aria-expanded={!collapsed}
-      aria-label={`${file.path}, ${plural(file.matches.length, "result")}`}
+      aria-expanded={!row.collapsed}
+      aria-label={label}
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        height: rowHeight({ kind: "file", file, collapsed }, compact),
-        paddingLeft: compact ? 10 : 6,
-        paddingRight: compact ? 12 : 8,
+        gap: TREE_GAP,
+        height: rowHeight(row, compact),
+        paddingLeft: indentOf(row.depth),
+        paddingRight: TREE_GAP,
         backgroundColor: hovered ? colors.surface1 : "transparent",
       }}
     >
-      <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={14} color={colors.foregroundMuted} />
-      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 13 }}>
-        {name}
-      </Text>
-      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foregroundMuted, fontSize: 11 }}>
-        {folder}
-      </Text>
-      <View style={{ minWidth: 18, paddingHorizontal: 5, borderRadius: 9, backgroundColor: colors.surface2 }}>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 11, textAlign: "center" }}>
-          {file.matches.length}
-        </Text>
-      </View>
+      <Guides depth={row.depth} color={context.guideColor} />
+      <Chevron open={!row.collapsed} color={context.chevronColor} />
+      {children(hovered)}
     </Pressable>
   );
 }
 
-function MatchRow({ file, match, context }: { file: FileMatches; match: Match; context: RowContext }) {
+/** The Files tab dims names until the row is hovered. */
+const nameStyle = (colors: Colors, hovered: boolean): TextStyle => ({
+  color: colors.foreground,
+  opacity: hovered ? 1 : 0.76,
+  fontSize: 14,
+});
+
+function FolderRow({ row, context }: { row: Extract<Row, { kind: "folder" }>; context: RowContext }) {
+  const { colors } = context;
+  return (
+    <TreeRow row={row} label={`${row.path}, ${plural(row.count, "result")}`} context={context}>
+      {(hovered) => (
+        <>
+          <Text numberOfLines={1} style={[nameStyle(colors, hovered), { flex: 1, minWidth: 0 }]}>
+            {row.label}
+          </Text>
+          <Count count={row.count} colors={colors} />
+        </>
+      )}
+    </TreeRow>
+  );
+}
+
+function FileRow({ row, context }: { row: Extract<Row, { kind: "file" }>; context: RowContext }) {
+  const { colors } = context;
+  const { file } = row;
+  const [name] = splitPath(file.path);
+  return (
+    <TreeRow row={row} label={`${file.path}, ${plural(file.matches.length, "result")}`} context={context}>
+      {(hovered) => (
+        <>
+          <FileIcon name={name} />
+          <Text numberOfLines={1} style={[nameStyle(colors, hovered), { flexShrink: 1 }]}>
+            {name}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={{ flex: 1, minWidth: 0, color: colors.foregroundMuted, fontSize: 12 }}
+          >
+            {row.folder}
+          </Text>
+          <Count count={file.matches.length} colors={colors} />
+        </>
+      )}
+    </TreeRow>
+  );
+}
+
+function MatchRow({ row, context }: { row: Extract<Row, { kind: "match" }>; context: RowContext }) {
   const { colors, compact } = context;
+  const { file, match } = row;
   const [hovered, setHovered] = useState(false);
   const tokens = useFileTokens(context.store, file);
   const runs = tokens?.lines.get(match.line) ?? null;
@@ -650,13 +843,15 @@ function MatchRow({ file, match, context }: { file: FileMatches; match: Match; c
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
-        height: rowHeight({ kind: "match", file, match }, compact),
-        paddingLeft: compact ? 30 : 24,
-        paddingRight: compact ? 12 : 8,
+        gap: TREE_GAP,
+        height: rowHeight(row, compact),
+        // The line numbers end where the file's icon does, so the code lines up with its name.
+        paddingLeft: indentOf(row.depth - 1) + TREE_PADDING,
+        paddingRight: TREE_GAP,
         backgroundColor: current ? context.currentBackground : hovered ? colors.surface1 : "transparent",
       }}
     >
+      <Guides depth={row.depth} color={context.guideColor} />
       <Text
         style={{
           minWidth: 28,
