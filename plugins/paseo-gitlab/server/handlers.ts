@@ -112,6 +112,7 @@ import {
   issueLinksQuery,
   issueLinksVariables,
   issueReferences,
+  ISSUE_BRANCHES_QUERY,
   refersToIssue,
   toIssueLinks,
   toRelatedMergeRequests,
@@ -1318,15 +1319,19 @@ export function createHandlers(deps: AuthDeps) {
       iid: string;
     }): Promise<string[]> {
       const connection = await requireConnection(deps);
-      const branches = await rest<{ name: string }[]>(
+      const data = await graphql<{ project: { repository: { branchNames: string[] | null } | null } | null }>(
         connection,
-        `${projectPath(input.projectPath)}/repository/branches?per_page=100&search=${encodeURIComponent(`#${input.iid}`)}`,
+        ISSUE_BRANCHES_QUERY,
+        { path: input.projectPath, search: `*#${input.iid}*` },
         deps.fetch,
       );
+      if (!data.project?.repository) {
+        throw new Error(`The repository of ${input.projectPath} was not found.`);
+      }
       const issue = { projectPath: input.issueProjectPath, iid: input.iid };
-      return branches
-        .map((branch) => branch.name)
-        .filter((name) => refersToIssue(name, input.projectPath, issue));
+      return (data.project.repository.branchNames ?? []).filter((name) =>
+        refersToIssue(name, input.projectPath, issue),
+      );
     },
 
     async failedJobLogs(detail: Detail): Promise<FailedJobLog[]> {

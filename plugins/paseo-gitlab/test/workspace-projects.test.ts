@@ -293,23 +293,29 @@ describe("an issue's branches", () => {
   });
 
   it("searches the repository's branches for the issue number and keeps those that name the issue", async () => {
-    const urls: string[] = [];
+    const requests: { url: string; variables: unknown }[] = [];
     const handlers = createHandlers({
       secrets: { read: async () => "token", write: async () => {}, remove: async () => {} },
-      fetch: (async (url: string) => {
-        urls.push(url);
-        return Response.json(
-          [
-            "#12",
-            "#120-other",
-            "feat/#12-login",
-            "api#12",
-            "web#12-x",
-            "fix/web#12",
-            "g/sub/web#12",
-            "g/other#12",
-          ].map((name) => ({ name })),
-        );
+      fetch: (async (url: string, init: { body: string }) => {
+        requests.push({ url, variables: JSON.parse(init.body).variables });
+        return Response.json({
+          data: {
+            project: {
+              repository: {
+                branchNames: [
+                  "#12",
+                  "#120-other",
+                  "feat/#12-login",
+                  "api#12",
+                  "web#12-x",
+                  "fix/web#12",
+                  "g/sub/web#12",
+                  "g/other#12",
+                ],
+              },
+            },
+          },
+        });
       }) as unknown as typeof fetch,
       readHost: () => HOST,
       writeHost() {},
@@ -323,10 +329,10 @@ describe("an issue's branches", () => {
       await handlers.issueBranches({ projectPath: "g/sub/web", issueProjectPath: "g/sub/web", iid: "12" }),
       ["#12", "feat/#12-login", "web#12-x", "fix/web#12", "g/sub/web#12"],
     );
-    assert.equal(
-      urls[0],
-      `${HOST}/api/v4/projects/g%2Fsub%2Fapi/repository/branches?per_page=100&search=%2312`,
-    );
+    assert.deepEqual(requests[0], {
+      url: `${HOST}/api/graphql`,
+      variables: { path: "g/sub/api", search: "*#12*" },
+    });
   });
 });
 

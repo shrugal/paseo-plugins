@@ -944,6 +944,11 @@ export function refersToIssue(text: string, projectPath: string, issue: IssueCan
   );
 }
 
+export const ISSUE_BRANCHES_QUERY = `
+query PaseoGitLabIssueBranches($path: ID!, $search: String!) {
+  project(fullPath: $path) { repository { branchNames(searchPattern: $search, offset: 0, limit: 100) } }
+}`;
+
 export function issueLinksQuery(count: number): string {
   const indexes = Array.from({ length: count }, (_, index) => index);
   return `

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The event router, subscriptions, the coordinator, `gitlab snapshot`, `gitlab daemon`, the `routing-gitlab-events` skill and the event settings. They were built on `paseo-fleet-kit` and the channels protocol, which this repository no longer carries. The MCP server drops `gitlab_subscribe`, `gitlab_unsubscribe`, `gitlab_list_subscriptions` and `gitlab_set_coordinator`.
 
+### Fixed
+
+- A branch created from an issue shows in the issue's Branch row at once. The row read GitLab's branch list, which GitLab caches for 30 seconds, so it could keep offering "Create branch" for a branch that already existed.
+
 ### Changed
 
 - Moved to [shrugal/paseo-plugins](https://github.com/shrugal/paseo-plugins), which continues [kern0x1b/paseo-plugins](https://github.com/kern0x1b/paseo-plugins). Install with `paseo plugin add git:shrugal/paseo-plugins:plugins/paseo-gitlab`.

@@ -974,6 +974,12 @@ function graphqlData(query: string, variables: Record<string, unknown>): unknown
           mergeRequests: nodes([...MRS.authored, ...MRS.review].map((m) => ({ iid: m.iid, title: m.title }))),
         },
       };
+    case "PaseoGitLabIssueBranches": {
+      const term = String(variables.search ?? "").replaceAll("*", "");
+      return {
+        project: { repository: { branchNames: BRANCHES.map((b) => b.name).filter((n) => n.includes(term)) } },
+      };
+    }
     case "PaseoGitLabSearchIssues":
       return { project: { issues: nodes([...ISSUES.assigned, ...ISSUES.authored]) } };
     case "PaseoGitLabSearchMergeRequests":
