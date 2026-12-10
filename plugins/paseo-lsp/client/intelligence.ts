@@ -437,10 +437,10 @@ export class Intelligence {
       record.diagnostics = response.diagnostics; record.error = ''; repaint();
     } catch (error) {
       record.diagnostics = []; repaint();
-      const message = error instanceof Error ? error.message : String(error), uncovered = /No LSP covers|Missing .paseo\/lsp.json/.test(message);
+      const message = error instanceof Error ? error.message : String(error), uncovered = /No LSP covers|Missing .paseo\/lsp.json|is not in this workspace's checkout/.test(message);
       if (!this.stopped && message !== record.error && !uncovered) this.notify(message, true);
       record.error = message;
-      // A file that no server covers is asked about again every 30 seconds, not every second.
+      // A file that no server covers, or that the checkout lacks, is asked about again every 30 seconds, not every second.
       if (uncovered) record.checked = Date.now() + 29_000;
     } finally { record.pending = false; }
   }

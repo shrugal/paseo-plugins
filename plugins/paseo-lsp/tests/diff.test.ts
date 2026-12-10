@@ -92,6 +92,7 @@ test('the server reads diff files from disk and keeps only positions and diagnos
     assert.equal((await languages.lookup(root, 'diff', 'main.py', [], { line: 0, character: 1 }, 'definition', undefined, { disk: ['main.py'], shown })).targets[0].path, 'main.py');
     await assert.rejects(languages.lookup(root, 'diff', 'main.py', [], { line: 1, character: 1 }, 'definition', undefined, { disk: ['main.py'], shown }), /differs from the file/);
     await assert.rejects(languages.lookup(root, 'diff', 'main.py', [], { line: 0, character: 1 }, 'definition'), /Active editor buffer was not supplied/);
+    await assert.rejects(languages.inspect(root, 'diff', 'src/added.py', [], { line: 0, character: 0 }, 'diagnostics', { disk: ['src/added.py'], shown: [{ line: 0, text: 'x = 1' }] }), /"src\/added.py" is not in this workspace's checkout/);
     // An editor's buffer wins over the file on disk.
     const buffered = await languages.inspect(root, 'diff', 'main.py', [{ path: 'main.py', text: 'x = 0\nb = changed\n' }], { line: 0, character: 0 }, 'diagnostics', { disk: ['main.py'], shown });
     assert.deepEqual(buffered.diagnostics.map(item => item.message), ['line 1']);

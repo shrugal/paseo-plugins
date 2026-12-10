@@ -367,7 +367,8 @@ export class Languages {
     try { servers = await readConfig(root, this.defaults); }
     catch (error) { await this.reconcile(root, []); throw error; }
     await this.reconcile(root, servers);
-    const file = await contained(root, path);
+    // A diff or another plugin can show a file that this checkout does not have, such as one a merge request adds.
+    const file = await contained(root, path).catch((error: NodeJS.ErrnoException) => { throw ['ENOENT', 'ENOTDIR'].includes(error.code ?? '') ? new Error(`"${path}" is not in this workspace's checkout.`) : error; });
     const config = selectServer(servers, file.path);
     if (!config) throw new Error(`No LSP covers "${file.path}". Configure it in ${CONFIG_FILE} or ${LOCAL_FILE}, or in the plugin's default servers for workspaces without ${CONFIG_FILE}.`);
     const files = await this.files(root, servers, config, buffers, diff.disk, file.absolute);
