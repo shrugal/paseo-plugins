@@ -1,10 +1,4 @@
-import {
-  type PluginWorkspacePanelProps,
-  useRpc,
-  useSubscription,
-  useTabState,
-  useWorkspaceLayout,
-} from "@getpaseo/plugin/client";
+import { type PluginWorkspacePanelProps, useTabState, useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { FlatList, Icon, Shortcut, TextInput } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
@@ -13,24 +7,19 @@ import {
   Pressable,
   Text,
   View,
+  type FlatList as NativeFlatList,
   type TextInput as NativeTextInput,
   type TextStyle,
 } from "react-native";
 import { z } from "zod";
-import {
-  highlightLines,
-  MAX_MATCHES,
-  searchStream,
-  type FileMatches,
-  type Match,
-  type SearchEvent,
-  type SearchOptions,
-} from "../shared/contract";
-import { colorScheme, syntaxTheme, withAlpha } from "./colors";
+import { MAX_MATCHES, type FileMatches, type Match, type SearchOptions } from "../shared/contract";
+import { colorScheme, withAlpha } from "./colors";
 import { takeFocusRequest } from "./focus";
-import { appendFiles, countMatches, plural, resultRows, splitPath, type Row } from "./results";
+import { openTarget } from "./jump";
+import { countMatches, plural, resultRows, splitPath, type Row } from "./results";
+import { sameOptions, type Results, type Sessions } from "./session";
 import { buildSpans } from "./spans";
-import { TokenStore, type FileTokens } from "./tokens";
+import type { FileTokens, TokenStore } from "./tokens";
 
 const DEBOUNCE_MS = 250;
 
@@ -56,11 +45,6 @@ const initialState: PanelState = {
   filters: false,
 };
 
-type Results =
-  | { status: "searching"; files: FileMatches[] }
-  | { status: "done"; files: FileMatches[]; truncated: boolean; ms: number }
-  | { status: "error"; files: FileMatches[]; message: string };
-
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 
 const codeFont = Platform.select({
@@ -77,9 +61,6 @@ function optionsOf(state: PanelState): SearchOptions {
   return { query, caseSensitive, wholeWord, regex, include, exclude };
 }
 
-const sameOptions = (a: SearchOptions, b: SearchOptions) =>
-  (Object.keys(a) as (keyof SearchOptions)[]).every((key) => a[key] === b[key]);
-
 /** Selects the field's text, so typing replaces the last query. */
 function selectAll(input: NativeTextInput | null, length: number) {
   const element = input as unknown as { select?: () => void } | null;
@@ -87,7 +68,15 @@ function selectAll(input: NativeTextInput | null, length: number) {
   else input?.setSelection?.(0, length);
 }
 
-export function SearchPanel({ workspaceId, revision, tab, theme, layout }: PluginWorkspacePanelProps) {
+export function SearchPanel({
+  workspaceId,
+  revision,
+  tab,
+  theme,
+  layout,
+  host,
+  sessions,
+}: PluginWorkspacePanelProps & { sessions: Sessions }) {
   const colors = theme.colors;
   const compact = layout.compact;
   const [state, setState] = useTabState(tab, panelStateSchema, initialState);
@@ -100,28 +89,43 @@ export function SearchPanel({ workspaceId, revision, tab, theme, layout }: Plugi
     setStateRef.current(stateRef.current);
   }, []);
 
-  // What runs: the options a moment after the last edit, or at once on Enter.
-  const [submitted, setSubmitted] = useState<{ options: SearchOptions; run: number } | null>(null);
+  // The search lives in the workspace's session, which the word search keys share.
+  const session = sessions.get(workspaceId);
+  const search = useSyncExternalStore(session.subscribe, session.getState, session.getState);
+  const scheme = colorScheme(colors.surface0);
+  useEffect(() => {
+    sessions.scheme = scheme;
+  }, [sessions, scheme]);
+
+  // A search that started elsewhere, such as a word search, shows its query and options here.
+  useEffect(() => {
+    const options = search.options;
+    if (options && !sameOptions(options, optionsOf(stateRef.current))) update(options);
+  }, [search.id, search.options, update]);
+
+  // What the tab runs: its options a moment after the last edit, or at once on Enter. On mount, a
+  // search already in the session wins over the options saved with the tab.
+  const mounted = useRef(false);
   const { query, caseSensitive, wholeWord, regex, include, exclude } = state;
   useEffect(() => {
-    if (!query) {
-      setSubmitted(null);
-      return;
+    const running = session.getState().options;
+    if (!mounted.current) {
+      mounted.current = true;
+      if (running) return;
     }
     const options = { query, caseSensitive, wholeWord, regex, include, exclude };
-    const timer = setTimeout(
-      () =>
-        setSubmitted((current) =>
-          current && sameOptions(current.options, options) ? current : { options, run: 0 },
-        ),
-      DEBOUNCE_MS,
-    );
+    if (running && sameOptions(running, options)) return;
+    if (!query) {
+      if (running) session.clear();
+      return;
+    }
+    const timer = setTimeout(() => session.search(options, "panel"), DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [query, caseSensitive, wholeWord, regex, include, exclude]);
+  }, [session, query, caseSensitive, wholeWord, regex, include, exclude]);
   const searchNow = useCallback(() => {
     const next = optionsOf(stateRef.current);
-    if (next.query) setSubmitted((current) => ({ options: next, run: (current?.run ?? 0) + 1 }));
-  }, []);
+    if (next.query) session.search(next, "panel", { force: true });
+  }, [session]);
 
   // A keybinding or Command Center run asks the tab to take focus, maybe with the selected text.
   const inputRef = useRef<NativeTextInput>(null);
@@ -136,59 +140,28 @@ export function SearchPanel({ workspaceId, revision, tab, theme, layout }: Plugi
     return () => clearTimeout(timer);
   }, [revision, workspaceId, update]); // `update` is stable.
 
-  const [results, setResults] = useState<Results | null>(null);
-  const [store, setStore] = useState<TokenStore | null>(null);
+  const results = search.results;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const fetchTokens = useRpc(highlightLines);
-  const surfaceRef = useRef(colors.surface0);
-  surfaceRef.current = colors.surface0;
-  const onEvent = useCallback(
-    (event: SearchEvent) => {
-      switch (event.type) {
-        case "start": {
-          const syntax = syntaxTheme();
-          const scheme = colorScheme(surfaceRef.current);
-          setStore(
-            new TokenStore((path, lines) => fetchTokens({ workspaceId, path, lines, theme: syntax, scheme })),
-          );
-          setCollapsed(new Set());
-          setResults({ status: "searching", files: [] });
-          break;
-        }
-        case "files":
-          setResults((current) => current && { ...current, files: appendFiles(current.files, event.files) });
-          break;
-        case "done":
-          setResults((current) => ({
-            status: "done",
-            files: current?.files ?? [],
-            truncated: event.truncated,
-            ms: event.ms,
-          }));
-          break;
-        case "error":
-          setResults((current) => ({ status: "error", files: current?.files ?? [], message: event.message }));
-          break;
-      }
-    },
-    [fetchTokens, workspaceId],
-  );
-  const [linkError, setLinkError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!submitted) setResults(null);
-    setLinkError(null);
-  }, [submitted]);
+  useEffect(() => setCollapsed(new Set()), [search.id]);
 
   const workspaceLayout = useWorkspaceLayout(workspaceId);
+  // The row a click made current is on screen already; the list scrolls only for the word search keys.
+  const clicked = useRef<number | null>(null);
   const openMatch = useCallback(
-    (path: string, line: number) => {
-      try {
-        workspaceLayout.open({ panelId: "paseo/file", params: { path, lineStart: line } });
-      } catch (error) {
-        console.warn("[file-search] Could not open the file", error);
-      }
+    (file: FileMatches, match: Match) => {
+      const targets = session.targets();
+      const index = targets.findIndex((target) => target.path === file.path && target.line === match.line);
+      clicked.current = index === -1 ? null : index;
+      session.setCurrent(clicked.current);
+      const target = targets[index] ?? {
+        path: file.path,
+        line: match.line,
+        from: match.offset,
+        to: match.offset,
+      };
+      void openTarget(workspaceLayout, host.id, workspaceId, target);
     },
-    [workspaceLayout],
+    [session, workspaceLayout, host.id, workspaceId],
   );
   const toggleFile = useCallback((path: string) => {
     setCollapsed((current) => {
@@ -198,27 +171,34 @@ export function SearchPanel({ workspaceId, revision, tab, theme, layout }: Plugi
     });
   }, []);
 
-  const files = results?.files ?? [];
+  const files = useMemo(() => results?.files ?? [], [results]);
+  const store = results ? session.tokens() : null;
+  const currentTarget = search.current === null ? undefined : session.targets()[search.current];
+  const currentRow = currentTarget ? `${currentTarget.path}:${currentTarget.line}` : null;
   const rows = useMemo(() => resultRows(files, collapsed), [files, collapsed]);
   const total = useMemo(() => countMatches(files), [files]);
   const allCollapsed = files.length > 0 && files.every((file) => collapsed.has(file.path));
   const matchBackground = withAlpha(colors.statusWarning, 0.32, "rgba(234, 179, 8, 0.32)");
+  const currentBackground = withAlpha(colors.accent, 0.18, colors.surface2);
   const rowContext = useMemo(
-    () => ({ colors, compact, store, matchBackground, openMatch, toggleFile }),
-    [colors, compact, store, matchBackground, openMatch, toggleFile],
+    () => ({ colors, compact, store, matchBackground, currentBackground, currentRow, openMatch, toggleFile }),
+    [colors, compact, store, matchBackground, currentBackground, currentRow, openMatch, toggleFile],
   );
   const padding = compact ? 12 : 8;
   const control = compact ? 36 : 26;
 
+  const list = useRef<NativeFlatList<Row>>(null);
+  const retried = useRef<number | null>(null);
+  const currentIndex = currentRow
+    ? rows.findIndex((row) => row.kind === "match" && rowKey(row) === `m:${currentRow}`)
+    : -1;
+  useEffect(() => {
+    if (currentIndex === -1 || search.current === clicked.current) return;
+    list.current?.scrollToIndex({ index: currentIndex, viewPosition: 0.5, animated: true });
+  }, [currentIndex, search.current]);
+
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
-      {submitted && (
-        <SearchStream
-          input={{ workspaceId, run: submitted.run, ...submitted.options }}
-          onEvent={onEvent}
-          onLinkError={setLinkError}
-        />
-      )}
       <View style={{ padding, gap: 6 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <View
@@ -317,10 +297,10 @@ export function SearchPanel({ workspaceId, revision, tab, theme, layout }: Plugi
         )}
         <Summary
           results={results}
-          searching={Boolean(submitted) && (!results || results.status === "searching")}
+          searching={results?.status === "searching"}
           total={total}
           fileCount={files.length}
-          linkError={linkError}
+          linkError={search.linkError}
           colors={colors}
           size={control}
           allCollapsed={allCollapsed}
@@ -340,33 +320,26 @@ export function SearchPanel({ workspaceId, revision, tab, theme, layout }: Plugi
         </View>
       ) : (
         <FlatList
+          ref={list}
           data={rows}
           keyExtractor={rowKey}
           renderItem={({ item }) => <ResultRow row={item} context={rowContext} />}
           initialNumToRender={40}
           maxToRenderPerBatch={60}
           windowSize={12}
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            // Rows far off screen are not laid out yet: jump near the row, then to it once.
+            list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+            if (retried.current === index) return;
+            retried.current = index;
+            setTimeout(() => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false }), 60);
+          }}
           style={{ flex: 1, minHeight: 0 }}
           contentContainerStyle={{ paddingBottom: padding }}
         />
       )}
     </View>
   );
-}
-
-function SearchStream({
-  input,
-  onEvent,
-  onLinkError,
-}: {
-  input: SearchOptions & { workspaceId: string; run: number };
-  onEvent(event: SearchEvent): void;
-  onLinkError(message: string | null): void;
-}) {
-  const subscription = useSubscription(searchStream, input, onEvent);
-  const message = subscription.status === "error" ? subscription.error.message : null;
-  useEffect(() => onLinkError(message), [message, onLinkError]);
-  return null;
 }
 
 function Summary({
@@ -563,7 +536,10 @@ interface RowContext {
   compact: boolean;
   store: TokenStore | null;
   matchBackground: string;
-  openMatch(path: string, line: number): void;
+  currentBackground: string;
+  /** `path:line` of the row the word search keys are on. */
+  currentRow: string | null;
+  openMatch(file: FileMatches, match: Match): void;
   toggleFile(path: string): void;
 }
 
@@ -642,13 +618,15 @@ function MatchRow({ file, match, context }: { file: FileMatches; match: Match; c
   const runs = tokens?.lines.get(match.line) ?? null;
   const spans = useMemo(() => buildSpans(match.text, match.ranges, runs), [match, runs]);
   const palette = tokens?.palette ?? [];
+  const current = context.currentRow === `${file.path}:${match.line}`;
   return (
     <Pressable
-      onPress={() => context.openMatch(file.path, match.line)}
+      onPress={() => context.openMatch(file, match)}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       accessibilityRole="button"
       aria-label={`Open ${file.path} at line ${match.line}`}
+      aria-current={current ? "true" : undefined}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -656,7 +634,7 @@ function MatchRow({ file, match, context }: { file: FileMatches; match: Match; c
         minHeight: compact ? 36 : 22,
         paddingLeft: compact ? 30 : 24,
         paddingRight: compact ? 12 : 8,
-        backgroundColor: hovered ? colors.surface1 : "transparent",
+        backgroundColor: current ? context.currentBackground : hovered ? colors.surface1 : "transparent",
       }}
     >
       <Text

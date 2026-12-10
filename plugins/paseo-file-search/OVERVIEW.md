@@ -15,6 +15,21 @@ result opens the file in Paseo's own file tab at that line.
   matches at any depth, and a folder name matches everything in it.
 - The summary row collapses or expands every file and searches again.
 
+## Word search
+
+In a file or a diff, **Ctrl+D** (**Cmd+D** on macOS) searches for the word under the cursor, with
+match case and whole word on, and shows the results in the Search tab. Pressed again, it opens the
+next occurrence in Paseo's file tab and selects it; **Ctrl+Shift+D** goes to the previous one. Both
+wrap around at the end of the results. A selection on one line is searched as it is, and the file
+filters of the Search tab still apply.
+
+A diff has no cursor, so there the word is the one you clicked last. This works in Paseo's own diffs
+and in code that other plugins mark for the LSP plugin, such as the GitLab plugin's merge request
+diffs.
+
+When an agent's message field has the focus, these keys keep starting dictation and voice mode, as in
+Paseo. Selecting a result in the Search tab also selects its match, so the keys go on from there.
+
 ## Keyboard shortcut
 
 Paseo uses the same keys for **Toggle focus mode**, and on a tie Paseo runs its own action. To use
@@ -43,5 +58,7 @@ Requires Paseo 0.20.0 or later and Git on the daemon host. There are no settings
 - A long line shows a window around its first match, and leading indentation is left out.
 - Files above 768 KiB and languages Paseo's highlighter does not know stay uncolored.
 - A file that changed after the search keeps its uncolored rows until the next search.
-- Paseo's file tab opens at the line, not at the column of the match.
+- Paseo's file tab opens at the line; the plugin then selects the match in the editor.
+- Reading the editor's cursor and a diff's clicked word relies on Paseo's internal page structure,
+  as the LSP plugin does, and can stop working after a Paseo update until the plugin follows.
 - Search reads only files inside the workspace folder and sends nothing to other services.

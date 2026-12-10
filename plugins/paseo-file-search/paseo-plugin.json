@@ -1,7 +1,7 @@
 {
   "id": "file-search",
   "name": "File search",
-  "description": "Searches the text of a workspace's files from the Explorer, with Ctrl/Cmd+Shift+F, syntax colors and results that open in Paseo's editor.",
+  "description": "Searches the text of a workspace's files from the Explorer, with Ctrl/Cmd+Shift+F, syntax colors and results that open in Paseo's editor. Ctrl/Cmd+D searches the word under the cursor and steps through its matches.",
   "icon": "assets/icon.png",
   "requirements": {
     "paseo": ">=0.20.0"

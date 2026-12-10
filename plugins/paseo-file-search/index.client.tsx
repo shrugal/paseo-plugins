@@ -1,15 +1,50 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { highlightLines, searchStream } from "./shared/contract";
+import { colorScheme } from "./client/colors";
 import { requestFocus, selectedText } from "./client/focus";
 import { SearchPanel } from "./client/panel";
+import { SearchSession, Sessions } from "./client/session";
+import { forgetClicks, rememberClick } from "./client/source";
+import { wordSearch } from "./client/word-search";
+
+/** The page's background as a scheme, for a word search that starts before a Search tab rendered. */
+function pageScheme(): "light" | "dark" {
+  if (typeof document === "undefined" || !document.body) return "dark";
+  return colorScheme(getComputedStyle(document.body).backgroundColor);
+}
 
 export default function contribute(client: PluginClientContext) {
+  const sessions = new Sessions(
+    (workspaceId, registry) =>
+      new SearchSession({
+        workspaceId,
+        subscribe(input, onEvent, onFailed) {
+          const handle = client.subscribe(searchStream, input, onEvent, {
+            onClosed: ({ error }) => error && onFailed(error),
+          });
+          handle.ready.catch(onFailed);
+          return () => handle();
+        },
+        fetchTokens: (path, lines, theme, scheme) =>
+          client.rpc(highlightLines, { workspaceId, path, lines, theme, scheme }),
+        scheme: () => registry.scheme ?? pageScheme(),
+      }),
+  );
+  // A diff has no caret; the word search keys use the last click on its code instead.
+  const listening = typeof document !== "undefined";
+  if (listening) document.addEventListener("pointerdown", rememberClick, true);
+
+  function Panel(props: PluginWorkspacePanelProps) {
+    return <SearchPanel {...props} sessions={sessions} />;
+  }
+
   const cleanups = [
     client.addWorkspacePanel({
       id: "search",
       title: "Search",
       icon: "Search",
       locations: ["explorer"],
-      Component: SearchPanel,
+      Component: Panel,
     }),
     client.addAction({
       id: "find",
@@ -30,8 +65,39 @@ export default function contribute(client: PluginClientContext) {
       action: "find",
       keywords: ["search", "grep", "text", "files"],
     }),
+    // Paseo gives these keys to dictation and voice mode while an agent's message field has the
+    // focus; elsewhere, as in a file or a diff, they reach these actions.
+    client.addAction({
+      id: "word.next",
+      title: "Search the word under the cursor, then its next match",
+      icon: "TextSearch",
+      context: "workspace",
+      run: (context) => wordSearch(context, sessions, 1),
+    }),
+    client.addKeybinding({ action: "word.next", combo: "Mod+D" }),
+    client.addCommandCenterItem({
+      id: "word-next",
+      action: "word.next",
+      keywords: ["find", "occurrence", "word"],
+    }),
+    client.addAction({
+      id: "word.previous",
+      title: "Previous match of the searched word",
+      icon: "TextSearch",
+      context: "workspace",
+      run: (context) => wordSearch(context, sessions, -1),
+    }),
+    client.addKeybinding({ action: "word.previous", combo: "Mod+Shift+D" }),
+    client.addCommandCenterItem({
+      id: "word-previous",
+      action: "word.previous",
+      keywords: ["find", "occurrence", "word"],
+    }),
   ];
   return () => {
     for (const cleanup of cleanups.reverse()) cleanup();
+    if (listening) document.removeEventListener("pointerdown", rememberClick, true);
+    forgetClicks();
+    sessions.dispose();
   };
 }
