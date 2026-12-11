@@ -100,8 +100,8 @@ export function conflictPrompt(detail: Detail): string {
     `Merge request ${detail.reference} "${detail.title}" has merge conflicts with ${target}.`,
     detail.webUrl,
     "",
-    `Please resolve them: fetch origin, check out ${source}, merge origin/${target} into it, resolve every conflict keeping the intent of both sides, run the affected tests, commit and push ${source}.`,
-    "Do not force-push. If a conflict needs a decision you cannot make from the code, stop and ask me.",
+    `Please resolve them: fetch origin, check out ${source}, rebase it onto origin/${target}, resolve every conflict keeping the intent of both sides, continue the rebase, run the affected tests and push ${source} with --force-with-lease.`,
+    "If a conflict needs a decision you cannot make from the code, stop and ask me.",
   ].join("\n");
 }
 

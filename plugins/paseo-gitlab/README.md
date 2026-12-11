@@ -217,8 +217,8 @@ hard to undo:
 - **Merge**, or **Merge when checks pass** (auto-merge), and cancel it.
 - **Rebase** the source branch when GitLab says it is behind.
 - When an MR **conflicts**, a badge says so and **Resolve with agent** hands the
-  branch to an agent to merge the target in, resolve, and push — GitLab has no API
-  to resolve conflicts itself.
+  branch to an agent to rebase it onto the target, resolve, and force-push with lease —
+  GitLab has no API to resolve conflicts itself.
 
 ## Issue board
 

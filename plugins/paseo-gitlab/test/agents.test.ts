@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { badgeFor } from "../client/header-buttons";
 import type { Detail, Lists } from "../shared/contract";
-import { agentPrompt, itemContext } from "../server/agent-context";
+import { agentPrompt, conflictPrompt, itemContext } from "../server/agent-context";
 import { parseReference } from "../server/queries";
 import { parseRemote, readCheckout } from "../server/workspace";
 
@@ -163,5 +163,12 @@ describe("agent context", () => {
       text,
       /truncated; the full description is at https:\/\/gitlab\.example\.com\/g\/p\/-\/merge_requests\/7/,
     );
+  });
+
+  it("asks to rebase the source branch onto the target and push it with a lease", () => {
+    const text = conflictPrompt(detail(""));
+    assert.match(text, /check out fix, rebase it onto origin\/main,/);
+    assert.match(text, /push fix with --force-with-lease\./);
+    assert.doesNotMatch(text, /merge origin|Do not force-push/);
   });
 });
