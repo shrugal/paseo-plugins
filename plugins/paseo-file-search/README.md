@@ -17,8 +17,8 @@ does and its limits.
 | `client/spans.ts`           | Cuts a row into colored and matched spans                                                  |
 | `client/colors.ts`          | Paseo's syntax theme, the light or dark scheme, and color helpers                          |
 | `client/focus.ts`           | Hands the shortcut's selected text to the tab and focuses its field                        |
-| `client/session.ts`         | One workspace's search and results, shared by the tab and the word search keys             |
-| `client/word-search.ts`     | Ctrl+D and Ctrl+Shift+D: search the word under the cursor, step through the file's matches |
+| `client/session.ts`         | One workspace's search and results, kept outside the tab so they outlive it                |
+| `client/word-search.ts`     | Ctrl+D and Ctrl+Shift+D: select the word under the cursor, step through the file's matches |
 | `client/word-highlights.ts` | Marks the searched word's occurrences in an editor with CSS Custom Highlights              |
 | `client/navigate.ts`        | Words at a column, occurrences in the results or a file, and stepping between them         |
 | `client/source.ts`          | Where a word search starts: the focused editor or the last click in a diff                 |

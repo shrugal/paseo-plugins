@@ -14,8 +14,9 @@ import {
 import { createMatcher } from "../shared/matcher";
 import { SearchSession, type SessionDeps } from "../client/session";
 import { queryAt } from "../client/source";
-import { selectionKey } from "../client/editor";
+import { selectionKey, type EditorHit, type EditorView } from "../client/editor";
 import { findOccurrences } from "../client/word-highlights";
+import { disarmWordSearch, pressInEditor, selectClicked, type Marks } from "../client/word-search";
 import type { FileMatches, SearchEvent, SearchOptions } from "../shared/contract";
 
 test("finds the word at the caret, also right after it", () => {
@@ -193,31 +194,30 @@ const options = (query: string): SearchOptions => ({
 
 test("runs one search at a time and keeps the same one running", () => {
   const { session, subscriptions } = fakeSession();
-  session.search(options("foo"), "panel");
-  session.search(options("foo"), "panel");
+  session.search(options("foo"));
+  session.search(options("foo"));
   assert.equal(subscriptions.length, 1);
-  session.search(options("foo"), "panel", { force: true });
-  session.search(options("bar"), "word");
+  session.search(options("foo"), { force: true });
+  session.search(options("bar"));
   assert.equal(subscriptions.length, 3);
   assert.deepEqual(
     subscriptions.map((entry) => entry.released),
     [true, true, false],
   );
-  assert.equal(session.getState().origin, "word");
   session.clear();
   assert.equal(subscriptions[2]!.released, true);
   assert.equal(session.getState().options, null);
 });
 
-test("ignores events of a replaced search and marks the occurrence a word search started on", () => {
+test("ignores events of a replaced search", () => {
   const { session, subscriptions } = fakeSession();
-  session.search(options("old"), "panel");
-  session.search(options("foo"), "word", { anchor: { path: "a.ts", line: 9, character: 5 } });
+  session.search(options("old"));
+  session.search(options("foo"));
   subscriptions[0]!.emit({ type: "files", files });
   assert.deepEqual(session.getState().results, { status: "searching", files: [] });
   subscriptions[1]!.emit({ type: "start" });
   subscriptions[1]!.emit({ type: "files", files });
-  assert.equal(session.getState().current, 2);
+  assert.equal(session.getState().current, null);
   subscriptions[1]!.emit({ type: "done", truncated: false, ms: 5 });
   assert.equal(session.getState().results?.status, "done");
   assert.equal(session.targets().length, 4);
@@ -268,4 +268,104 @@ test("grows a selection inside one word to the word, and keeps any other selecti
   assert.equal(wordToSelect(text, 2, "this.get"), undefined, "across words");
   assert.equal(wordToSelect(text, 13, "e("), undefined, "past the word's end");
   assert.equal(wordToSelect(text, 0, ""), undefined, "no word at the caret");
+});
+
+/** A CodeMirror-like editor of `doc`, with a selection from `anchor` to `head`. */
+function fakeEditor(doc: string, anchor: number, head = anchor) {
+  const lines = doc.split("\n");
+  const starts: number[] = [];
+  lines.reduce((offset, text) => (starts.push(offset), offset + text.length + 1), 0);
+  const line = (number: number) => {
+    const from = starts[number - 1]!;
+    return { number, from, to: from + lines[number - 1]!.length, text: lines[number - 1]! };
+  };
+  const lineAt = (position: number) => line(starts.findLastIndex((start) => start <= position) + 1);
+  let main = { from: Math.min(anchor, head), to: Math.max(anchor, head), head };
+  const view = {
+    get state() {
+      return {
+        doc: { lines: lines.length, line, lineAt },
+        selection: { main },
+        sliceDoc: (from = 0, to = doc.length) => doc.slice(from, to),
+      };
+    },
+    dispatch({ selection }: { selection: { anchor: number; head?: number } }) {
+      const head = selection.head ?? selection.anchor;
+      main = { from: Math.min(selection.anchor, head), to: Math.max(selection.anchor, head), head };
+    },
+    focus() {},
+  } as unknown as EditorView;
+  const hit: EditorHit = { element: {} as Element, view, path: "a.ts" };
+  const selected = () => [main.from, main.to];
+  return { hit, view, selected };
+}
+
+function fakeMarks() {
+  const shown: string[] = [];
+  const marks: Marks = {
+    show: (_view, options) => void shown.push(options.query),
+    isShownIn: () => shown.length > 0,
+  };
+  return { marks, shown };
+}
+
+test("selects the word on the first press, then steps through the file's occurrences", () => {
+  disarmWordSearch();
+  const { hit, selected } = fakeEditor("foo bar\nfood foo\n  foo", 1);
+  const { marks, shown } = fakeMarks();
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [0, 3], "the whole word");
+  assert.deepEqual(shown, ["foo"]);
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [13, 16], "not inside food");
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [19, 22]);
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [0, 3], "back to the first");
+  pressInEditor(hit, marks, -1);
+  assert.deepEqual(selected(), [19, 22], "back to the last");
+  assert.deepEqual(shown, ["foo"], "marked once");
+});
+
+test("starts over once the selection moved, and does nothing off a word", () => {
+  disarmWordSearch();
+  const { hit, view, selected } = fakeEditor("foo bar  foo bar", 1);
+  const { marks, shown } = fakeMarks();
+  pressInEditor(hit, marks, 1);
+  view.dispatch({ selection: { anchor: 5 } });
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [4, 7], "the word at the new caret, without a jump");
+  assert.deepEqual(shown, ["foo", "bar"]);
+  view.dispatch({ selection: { anchor: 8 } });
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [8, 8]);
+  assert.deepEqual(shown, ["foo", "bar"]);
+});
+
+test("steps through a selection across words as it is", () => {
+  disarmWordSearch();
+  const { hit, selected } = fakeEditor("a.b(); a.b(); ab", 0, 3);
+  const { marks, shown } = fakeMarks();
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [0, 3]);
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [7, 10]);
+  assert.deepEqual(shown, ["a.b"]);
+});
+
+test("selects a word clicked in a diff in the file, or the next one where the file differs", () => {
+  disarmWordSearch();
+  const { hit, view, selected } = fakeEditor("let foo;\nfoo(foo);", 4, 7);
+  const { marks, shown } = fakeMarks();
+  selectClicked(view, { path: "a.ts", line: 1, from: 4, to: 7, query: "foo" }, marks);
+  assert.deepEqual(selected(), [4, 7]);
+  assert.deepEqual(shown, ["foo"]);
+  pressInEditor(hit, marks, 1);
+  assert.deepEqual(selected(), [9, 12], "further presses step on in the file");
+  selectClicked(view, { path: "a.ts", line: 1, from: 0, to: 3, query: "let" }, marks);
+  assert.deepEqual(selected(), [0, 3]);
+  selectClicked(view, { path: "a.ts", line: 2, from: 0, to: 3, query: "foo" }, marks);
+  assert.deepEqual(selected(), [9, 12]);
+  selectClicked(view, { path: "a.ts", line: 1, from: 8, to: 11, query: "foo" }, marks);
+  assert.deepEqual(selected(), [9, 12], "the line moved: the next occurrence after the spot");
 });

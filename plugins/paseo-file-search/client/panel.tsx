@@ -16,7 +16,6 @@ import {
   Pressable,
   Text,
   View,
-  type FlatList as NativeFlatList,
   type TextInput as NativeTextInput,
   type TextStyle,
 } from "react-native";
@@ -135,7 +134,7 @@ export function SearchPanel({
     setStateRef.current(stateRef.current);
   }, []);
 
-  // The search lives in the workspace's session, which the word search keys share.
+  // The search lives in the workspace's session, so it outlives the tab.
   const session = sessions.get(workspaceId);
   const search = useSyncExternalStore(session.subscribe, session.getState, session.getState);
   const scheme = colorScheme(colors.surface0);
@@ -145,7 +144,7 @@ export function SearchPanel({
     sessions.markColor = markColor;
   }, [sessions, scheme, markColor]);
 
-  // A search that started elsewhere, such as a word search, shows its query and options here.
+  // The session's search shows its query and options here, also one that ran before this tab opened.
   useEffect(() => {
     const options = search.options;
     if (options && !sameOptions(options, optionsOf(stateRef.current))) update(options);
@@ -167,12 +166,12 @@ export function SearchPanel({
       if (running) session.clear();
       return;
     }
-    const timer = setTimeout(() => session.search(options, "panel"), DEBOUNCE_MS);
+    const timer = setTimeout(() => session.search(options), DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [session, query, caseSensitive, wholeWord, regex, include, exclude]);
   const searchNow = useCallback(() => {
     const next = optionsOf(stateRef.current);
-    if (next.query) session.search(next, "panel", { force: true });
+    if (next.query) session.search(next, { force: true });
   }, [session]);
 
   // A keybinding or Command Center run asks the tab to take focus, maybe with the selected text.
@@ -193,14 +192,11 @@ export function SearchPanel({
   useEffect(() => setExpansion(EXPANDED), [search.id]);
 
   const workspaceLayout = useWorkspaceLayout(workspaceId);
-  // The row a click made current is on screen already; the list scrolls only for the word search keys.
-  const clicked = useRef<number | null>(null);
   const openMatch = useCallback(
     (file: FileMatches, match: Match) => {
       const targets = session.targets();
       const index = targets.findIndex((target) => target.path === file.path && target.line === match.line);
-      clicked.current = index === -1 ? null : index;
-      session.setCurrent(clicked.current);
+      session.setCurrent(index === -1 ? null : index);
       const target = targets[index] ?? {
         path: file.path,
         line: match.line,
@@ -273,13 +269,6 @@ export function SearchPanel({
   );
   const padding = compact ? 12 : 8;
   const control = compact ? 36 : 26;
-
-  const list = useRef<NativeFlatList<Row>>(null);
-  const currentIndex = currentRow ? rows.findIndex((row) => row.key === `m:${currentRow}`) : -1;
-  useEffect(() => {
-    if (currentIndex === -1 || search.current === clicked.current) return;
-    list.current?.scrollToIndex({ index: currentIndex, viewPosition: 0.5, animated: true });
-  }, [currentIndex, search.current]);
 
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
@@ -410,7 +399,6 @@ export function SearchPanel({
         </View>
       ) : (
         <FlatList
-          ref={list}
           data={rows}
           keyExtractor={rowKey}
           renderItem={renderRow}
@@ -643,7 +631,7 @@ interface RowContext {
   currentBackground: string;
   chevronColor: string;
   guideColor: string;
-  /** `path:line` of the row the word search keys are on. */
+  /** `path:line` of the row opened last. */
   currentRow: string | null;
   openMatch(file: FileMatches, match: Match): void;
   toggle(key: string): void;

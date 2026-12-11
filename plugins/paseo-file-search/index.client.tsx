@@ -1,18 +1,11 @@
 import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { highlightLines, searchStream } from "./shared/contract";
-import { colorScheme } from "./client/colors";
 import { requestFocus, selectedText } from "./client/focus";
 import { MARK_ALPHA, SearchPanel } from "./client/panel";
 import { SearchSession, Sessions } from "./client/session";
 import { forgetClicks, rememberClick } from "./client/source";
 import { WordHighlights } from "./client/word-highlights";
 import { disarmWordSearch, wordSearch } from "./client/word-search";
-
-/** The page's background as a scheme, for a word search that starts before a Search tab rendered. */
-function pageScheme(): "light" | "dark" {
-  if (typeof document === "undefined" || !document.body) return "dark";
-  return colorScheme(getComputedStyle(document.body).backgroundColor);
-}
 
 export default function contribute(client: PluginClientContext) {
   const sessions = new Sessions(
@@ -28,7 +21,7 @@ export default function contribute(client: PluginClientContext) {
         },
         fetchTokens: (path, lines, theme, scheme) =>
           client.rpc(highlightLines, { workspaceId, path, lines, theme, scheme }),
-        scheme: () => registry.scheme ?? pageScheme(),
+        scheme: () => registry.scheme ?? "dark",
       }),
   );
   const highlights = new WordHighlights(() => sessions.markColor ?? `rgba(234, 179, 8, ${MARK_ALPHA})`);
@@ -74,7 +67,7 @@ export default function contribute(client: PluginClientContext) {
       title: "Select the word under the cursor, then its next match",
       icon: "TextSearch",
       context: "workspace",
-      run: (context) => wordSearch(context, sessions, highlights, 1),
+      run: (context) => wordSearch(context, highlights, 1),
     }),
     client.addKeybinding({ action: "word.next", combo: "Mod+D" }),
     client.addCommandCenterItem({
@@ -87,7 +80,7 @@ export default function contribute(client: PluginClientContext) {
       title: "Select the word under the cursor, then its previous match",
       icon: "TextSearch",
       context: "workspace",
-      run: (context) => wordSearch(context, sessions, highlights, -1),
+      run: (context) => wordSearch(context, highlights, -1),
     }),
     client.addKeybinding({ action: "word.previous", combo: "Mod+Shift+D" }),
     client.addCommandCenterItem({

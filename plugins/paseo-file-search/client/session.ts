@@ -1,6 +1,6 @@
 import type { FileMatches, LineRequest, LineTokens, SearchEvent, SearchOptions } from "../shared/contract";
 import { syntaxTheme } from "./colors";
-import { targetAt, targetsOf, type Location, type Target } from "./navigate";
+import { targetsOf, type Target } from "./navigate";
 import { appendFiles } from "./results";
 import { TokenStore } from "./tokens";
 
@@ -9,17 +9,13 @@ export type Results =
   | { status: "done"; files: FileMatches[]; truncated: boolean; ms: number }
   | { status: "error"; files: FileMatches[]; message: string };
 
-/** Who started a search: the Search tab, or a word search from the editor or a diff. */
-export type Origin = "panel" | "word";
-
 export interface SessionState {
   /** Counts searches, so a view can tell a new one from more results of the same. */
   id: number;
   options: SearchOptions | null;
-  origin: Origin;
   results: Results | null;
   linkError: string | null;
-  /** The occurrence last jumped to, or the one a word search started on, as an index of `targets()`. */
+  /** The occurrence last opened from the results, as an index of `targets()`. */
   current: number | null;
 }
 
@@ -46,21 +42,16 @@ export const sameOptions = (a: SearchOptions, b: SearchOptions) =>
 const idle = (id: number): SessionState => ({
   id,
   options: null,
-  origin: "panel",
   results: null,
   linkError: null,
   current: null,
 });
 
-/**
- * One workspace's search and its results, shared by the Search tab and the word search keys, so
- * results outlive the tab and the keys can step through them.
- */
+/** One workspace's search and its results, kept outside the Search tab so they outlive it. */
 export class SearchSession {
   private state: SessionState = idle(0);
   private readonly listeners = new Set<() => void>();
   private release: (() => void) | null = null;
-  private anchor: Location | null = null;
   private cache: { files: FileMatches[]; targets: Target[] } | null = null;
   private tokenStore: TokenStore | null = null;
   private readonly deps: SessionDeps;
@@ -81,24 +72,15 @@ export class SearchSession {
     for (const listener of this.listeners) listener();
   }
 
-  /**
-   * Runs `options` unless they already run; `force` runs them again. A word search passes where the
-   * cursor is, so the occurrence there becomes the current one once it arrives.
-   */
-  search(
-    options: SearchOptions,
-    origin: Origin,
-    { force = false, anchor = null as Location | null } = {},
-  ): void {
+  /** Runs `options` unless they already run; `force` runs them again. */
+  search(options: SearchOptions, { force = false } = {}): void {
     if (!force && this.state.options && sameOptions(this.state.options, options)) return;
     this.release?.();
-    this.anchor = anchor;
     this.tokenStore = null;
     const id = this.state.id + 1;
     this.set({
       id,
       options,
-      origin,
       results: { status: "searching", files: [] },
       linkError: null,
       current: null,
@@ -117,7 +99,6 @@ export class SearchSession {
   clear(): void {
     this.release?.();
     this.release = null;
-    this.anchor = null;
     this.tokenStore = null;
     this.state = idle(this.state.id + 1);
     for (const listener of this.listeners) listener();
@@ -141,10 +122,6 @@ export class SearchSession {
         this.set({ results: { status: "error", files, message: event.message } });
         break;
     }
-    if (this.anchor && this.state.current === null) {
-      const current = targetAt(this.targets(), this.anchor);
-      if (current !== null) this.set({ current });
-    }
   }
 
   /** Every occurrence in the results, in order. */
@@ -155,7 +132,6 @@ export class SearchSession {
   }
 
   setCurrent(current: number | null): void {
-    this.anchor = null;
     if (current !== this.state.current) this.set({ current });
   }
 
@@ -179,7 +155,7 @@ export class SearchSession {
 /** The sessions of this client, one per workspace. */
 export class Sessions {
   private readonly sessions = new Map<string, SearchSession>();
-  /** The scheme of the last theme a Search tab drew with; word searches can start before one renders. */
+  /** The scheme of the last theme a Search tab drew with. */
   scheme: "light" | "dark" | null = null;
   /** The editor mark color for the last Search tab's theme: its match color, fainter. */
   markColor: string | null = null;

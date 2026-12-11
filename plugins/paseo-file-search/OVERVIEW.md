@@ -22,22 +22,24 @@ result opens the file in Paseo's own file tab at that line.
 ## Word search
 
 In a file, the first press of **Ctrl+D** (**Cmd+D** on macOS) selects the whole word under the
-cursor, marks its other occurrences in the file and searches the workspace for it, with match case
-and whole word on; the results show in the Search tab. A selection inside one word grows to the whole
-word; any other selection on one line stays selected and is searched as it is. Each further press selects the next occurrence in the same file, and after the last
-one the first again; **Ctrl+Shift+D** goes the other way. The occurrences come from the editor,
-unsaved changes included, and the marks stay while the selection is on one of them.
+cursor and marks its other occurrences in the file, with match case and whole word on. A selection
+inside one word grows to the whole word; any other selection on one line stays selected and is looked
+for as it is. Each further press selects the next occurrence in the same file, and after the last one
+the first again; **Ctrl+Shift+D** goes the other way. The occurrences come from the editor, unsaved
+changes included, and the marks stay while the selection is on one of them. The keys only work in the
+current file: they do not search the workspace and leave the Search tab as it is.
 
 A press counts as a further one only while the selection is the one the last press made. Moving the
 cursor, or selecting something else, makes the next press a first one again, which never jumps.
 
-A diff has no cursor, so there the word is the one you clicked last. The first press after a click
-searches for it; the next one opens the file at the following occurrence, and from there the keys go
-on in the editor. This works in Paseo's own diffs and in code that other plugins mark for the LSP
+A diff has no cursor, so there the word is the one you clicked last. A press after a click opens the
+file with that word selected and marked, and from there the keys go on in the editor. Where the file
+differs from the diff, the next occurrence after the clicked spot is selected instead. A word on a
+removed line is not in the file, so a press there does nothing. This works in Paseo's own diffs and in code that other plugins mark for the LSP
 plugin, such as the GitLab plugin's merge request diffs.
 
 When an agent's message field has the focus, these keys keep starting dictation and voice mode, as in
-Paseo. The file filters of the Search tab apply to the word search too.
+Paseo.
 
 ## Keyboard shortcut
 
