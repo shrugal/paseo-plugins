@@ -104,7 +104,7 @@ query PaseoGitLabMergeRequest($path: ID!, $iid: String!) {
   project(fullPath: $path) {
     mergeRequest(iid: $iid) {
       id iid title state webUrl reference(full: true) createdAt description descriptionHtml draft
-      sourceBranch targetBranch detailedMergeStatus approved
+      sourceBranch sourceBranchExists sourceProject { fullPath } targetBranch detailedMergeStatus approved
       userPermissions {
         canEdit: updateMergeRequest canComment: createNote canApprove canMerge canPush: pushToSourceBranch
       }
@@ -426,6 +426,8 @@ export interface RawDetail {
   diffRefs?: { baseSha: string; headSha: string; startSha: string } | null;
   draft?: boolean | null;
   sourceBranch?: string | null;
+  sourceBranchExists?: boolean | null;
+  sourceProject?: { fullPath: string } | null;
   targetBranch?: string | null;
   detailedMergeStatus?: string | null;
   approved?: boolean | null;
@@ -639,6 +641,8 @@ export function toDetail(
     milestone: raw.milestone?.title ?? null,
     draft: raw.draft ?? false,
     sourceBranch: raw.sourceBranch ?? null,
+    sourceBranchExists: raw.sourceBranchExists ?? false,
+    sourceProjectPath: raw.sourceProject?.fullPath ?? null,
     targetBranch: raw.targetBranch ?? null,
     pipelineStatus: raw.headPipeline?.status ?? null,
     pipelineIid: raw.headPipeline?.iid ?? null,

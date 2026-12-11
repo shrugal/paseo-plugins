@@ -266,6 +266,8 @@ function mrDetail(iid: string) {
     createdAt: ago(48),
     userPermissions: { canEdit: true, canComment: true, canApprove: true, canMerge: true, canPush: true },
     diffRefs: { baseSha: "a1b2c3d4", headSha: "e5f6a7b8", startSha: "a1b2c3d4" },
+    sourceBranchExists: true,
+    sourceProject: { fullPath: PROJECT },
     milestone: { title: "Sprint 24" },
     headPipeline: { iid: `95${iid}`, status: "SUCCESS" },
     mergeCommitSha: null,

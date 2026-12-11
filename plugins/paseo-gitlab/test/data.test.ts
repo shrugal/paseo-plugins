@@ -147,8 +147,41 @@ describe("toDetail", () => {
     assert.equal(detail.descriptionHtml, "");
     assert.deepEqual(detail.reviewers, []);
     assert.equal(detail.sourceBranch, null);
+    assert.equal(detail.sourceBranchExists, false);
+    assert.equal(detail.sourceProjectPath, null);
     assert.equal(detail.discussions[0]?.notes[0]?.bodyHtml, "<p>hi</p>");
     assert.deepEqual(detail.pipelines, []);
+  });
+
+  it("names the project a merge request's source branch is in and whether the branch still exists", () => {
+    const mergeRequest = {
+      id: "gid://gitlab/MergeRequest/1",
+      iid: "7",
+      title: "T",
+      state: "opened",
+      webUrl: `${HOST}/g/p/-/merge_requests/7`,
+      reference: "g/p!7",
+      createdAt: "2026-09-01T00:00:00Z",
+      descriptionHtml: null,
+      author: null,
+      sourceBranch: "main",
+      targetBranch: "main",
+    };
+    const fork = toDetail(
+      "mr",
+      { ...mergeRequest, sourceBranchExists: true, sourceProject: { fullPath: "fork/p" } },
+      "me",
+    );
+    assert.equal(fork.projectPath, "g/p");
+    assert.equal(fork.sourceProjectPath, "fork/p");
+    assert.equal(fork.sourceBranchExists, true);
+    const deletedFork = toDetail(
+      "mr",
+      { ...mergeRequest, sourceBranchExists: false, sourceProject: null },
+      "me",
+    );
+    assert.equal(deletedFork.sourceProjectPath, null);
+    assert.equal(deletedFork.sourceBranchExists, false);
   });
 });
 

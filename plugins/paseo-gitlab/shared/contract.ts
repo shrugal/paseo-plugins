@@ -148,6 +148,8 @@ export const DetailSchema = ItemRefSchema.extend({
   milestone: z.string().nullable(),
   draft: z.boolean(),
   sourceBranch: z.string().nullable(),
+  sourceBranchExists: z.boolean(),
+  sourceProjectPath: z.string().nullable(),
   targetBranch: z.string().nullable(),
   pipelineStatus: z.string().nullable(),
   pipelineIid: z.string().nullable(),

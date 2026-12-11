@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The MR diff and the repository's commit and compare diffs mark their new-side lines for the LSP plugin, which adds hover documentation, go to definition, references and squiggles to them when the workspace is a checkout of the project.
+- A merge request's Branches row has the issue row's switch button for the source branch, or a checkmark when it is checked out. It shows when the workspace is a checkout of the project the source branch is in, so a branch in a fork is not switched to the upstream branch of the same name, and not after the source branch was deleted.
 
 ### Changed
 

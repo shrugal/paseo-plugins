@@ -638,33 +638,18 @@ function IssueLinksRow({ detail, onOpen, ui }: { detail: Detail; onOpen: (ref: I
   );
 }
 
-function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
-  const { styles, theme } = ui;
+function useCheckout(ui: Ui) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const readWorkspace = useRpc(workspaceRpc);
-  const readIssueBranches = useRpc(issueBranchesRpc);
   const checkoutBranch = useRpc(checkoutBranchRpc);
   const directory = useWorkspace(ui.workspaceId, (workspace) => workspace.directory);
-  const [creating, setCreating] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
   const workspace = useQuery({
     queryKey: workspaceKey(directory ?? ""),
     queryFn: () => readWorkspace({ directory: directory ?? "" }),
     enabled: Boolean(directory),
   });
-  const checkout = workspace.data?.checkout ?? null;
-  const projectPath = checkout?.projectPath ?? detail.projectPath;
-  const key = issueBranchesKey(projectPath, detail.projectPath, detail.iid);
-  const branches = useQuery({
-    queryKey: key,
-    queryFn: () => readIssueBranches({ projectPath, issueProjectPath: detail.projectPath, iid: detail.iid }),
-    enabled: !directory || !workspace.isPending,
-    refetchInterval: DETAIL_REFRESH_MS,
-  });
-  if (branches.isPending) {
-    return null;
-  }
   const checkOut = (name: string) => {
     if (!directory) {
       return;
@@ -678,6 +663,77 @@ function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
       .catch((error: unknown) => toast.error(errorText(error)))
       .finally(() => setSwitching(null));
   };
+  return {
+    pending: Boolean(directory) && workspace.isPending,
+    current: workspace.data?.checkout ?? null,
+    switching,
+    checkOut,
+  };
+}
+
+function CheckoutButton({
+  name,
+  checkout,
+  ui,
+}: {
+  name: string;
+  checkout: ReturnType<typeof useCheckout>;
+  ui: Ui;
+}) {
+  const { styles, theme } = ui;
+  return checkout.current?.branch === name ? (
+    <View style={styles.iconButton} role="img" aria-label={`${name} is checked out`}>
+      <Icon name="Check" size={15} color={theme.colors.accent} />
+    </View>
+  ) : (
+    <IconButton
+      icon="ArrowRightLeft"
+      label={`Check out ${name}`}
+      onPress={() => checkout.checkOut(name)}
+      disabled={checkout.switching !== null}
+      theme={theme}
+      styles={styles}
+    />
+  );
+}
+
+function MergeRequestBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
+  const checkout = useCheckout(ui);
+  const { sourceBranch, targetBranch } = detail;
+  if (!sourceBranch || !targetBranch) {
+    return null;
+  }
+  const current = checkout.current?.projectPath === detail.sourceProjectPath ? checkout.current : null;
+  return (
+    <EditableRow label="Branches" ui={ui}>
+      <View style={ui.styles.row}>
+        <Text style={ui.styles.metaValue}>{`${sourceBranch} → ${targetBranch}`}</Text>
+        {current && (current.branch === sourceBranch || detail.sourceBranchExists) ? (
+          <CheckoutButton name={sourceBranch} checkout={checkout} ui={ui} />
+        ) : null}
+      </View>
+    </EditableRow>
+  );
+}
+
+function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
+  const { styles, theme } = ui;
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const readIssueBranches = useRpc(issueBranchesRpc);
+  const [creating, setCreating] = useState(false);
+  const checkout = useCheckout(ui);
+  const projectPath = checkout.current?.projectPath ?? detail.projectPath;
+  const key = issueBranchesKey(projectPath, detail.projectPath, detail.iid);
+  const branches = useQuery({
+    queryKey: key,
+    queryFn: () => readIssueBranches({ projectPath, issueProjectPath: detail.projectPath, iid: detail.iid }),
+    enabled: !checkout.pending,
+    refetchInterval: DETAIL_REFRESH_MS,
+  });
+  if (branches.isPending) {
+    return null;
+  }
   return (
     <EditableRow label={branches.data && branches.data.length > 1 ? "Branches" : "Branch"} ui={ui}>
       {branches.isError ? (
@@ -692,20 +748,7 @@ function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
                 </Text>
               </View>
               <View style={styles.spacer} />
-              {checkout?.branch === name ? (
-                <View style={styles.iconButton} role="img" aria-label={`${name} is checked out`}>
-                  <Icon name="Check" size={15} color={theme.colors.accent} />
-                </View>
-              ) : checkout ? (
-                <IconButton
-                  icon="ArrowRightLeft"
-                  label={`Check out ${name}`}
-                  onPress={() => checkOut(name)}
-                  disabled={switching !== null}
-                  theme={theme}
-                  styles={styles}
-                />
-              ) : null}
+              {checkout.current ? <CheckoutButton name={name} checkout={checkout} ui={ui} /> : null}
             </View>
           ))}
         </View>
@@ -718,7 +761,7 @@ function IssueBranchRow({ detail, ui }: { detail: Detail; ui: Ui }) {
         open={creating}
         onClose={() => setCreating(false)}
         projectPath={projectPath}
-        currentBranch={checkout?.branch ?? null}
+        currentBranch={checkout.current?.branch ?? null}
         initialName={relativeReference(detail, projectPath)}
         onCreated={(name) => {
           toast.show(`Created ${name}`, { variant: "success" });
@@ -1097,8 +1140,6 @@ export function ItemDetail({
   const edit = detail.canEdit;
   const systemCount = detail.discussions.filter((discussion) => discussion.notes[0]?.system).length;
   const visible = detail.discussions.filter((discussion) => showSystem || !discussion.notes[0]?.system);
-  const branches =
-    detail.sourceBranch && detail.targetBranch ? `${detail.sourceBranch} → ${detail.targetBranch}` : null;
   const stateAction = detail.state === "opened" ? "close" : detail.state === "closed" ? "reopen" : null;
 
   const changeState = (
@@ -1167,7 +1208,7 @@ export function ItemDetail({
             </EditableRow>
             <EditableRow label="Milestone" value={detail.milestone} ui={ui} />
             {isMr ? (
-              <EditableRow label="Branches" value={branches} ui={ui} />
+              <MergeRequestBranchRow detail={detail} ui={ui} />
             ) : (
               <IssueBranchRow detail={detail} ui={ui} />
             )}
