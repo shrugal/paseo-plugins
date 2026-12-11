@@ -43,6 +43,7 @@ export const ListItemSchema = ItemRefSchema.extend({
   confidential: z.boolean(),
   pipelineStatus: z.string().nullable(),
   mergeStatus: z.string().nullable(),
+  state: z.string().nullable(),
   roles: z.array(z.enum(["author", "assignee"])),
   author: PersonSchema.nullable(),
   assignees: z.array(PersonSchema),
@@ -294,6 +295,22 @@ export const listsRpc = defineRpc({
   output: ListsSchema,
 });
 
+export const ItemFiltersSchema = z.object({
+  kind: ItemKindSchema,
+  author: z.string().nullable(),
+  assignee: z.string().nullable(),
+  reviewer: z.string().nullable(),
+  state: z.enum(["opened", "merged", "closed", "all"]),
+});
+
+export type ItemFilters = z.output<typeof ItemFiltersSchema>;
+
+export const itemListRpc = defineRpc({
+  name: "gitlab.items",
+  input: ItemFiltersSchema,
+  output: z.object({ items: z.array(ListItemSchema) }),
+});
+
 export const detailRpc = defineRpc({
   name: "gitlab.detail",
   input: ItemRefSchema,
@@ -352,6 +369,12 @@ export const setLabelsRpc = defineRpc({
 export const searchUsersRpc = defineRpc({
   name: "gitlab.users.search",
   input: z.object({ projectPath: z.string(), search: z.string() }),
+  output: z.object({ users: z.array(PersonSchema) }),
+});
+
+export const usersRpc = defineRpc({
+  name: "gitlab.users",
+  input: z.object({ search: z.string() }),
   output: z.object({ users: z.array(PersonSchema) }),
 });
 

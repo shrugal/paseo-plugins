@@ -514,24 +514,58 @@ describe("parseJobLog", () => {
   });
 });
 
-describe("role filters", () => {
-  const item = (reference: string, roles: ("author" | "assignee")[]) =>
-    ({ reference, roles }) as unknown as import("../shared/contract").ListItem;
+describe("list filters", () => {
+  const person = (username: string) => ({ username, name: `Name ${username}`, avatarUrl: null });
+  const item = (author: string, assignees: string[], reviewers: string[] = []) =>
+    ({
+      author: person(author),
+      assignees: assignees.map(person),
+      reviewers: reviewers.map(person),
+    }) as unknown as import("../shared/contract").ListItem;
 
-  it("keeps only the chosen role, and defaults to assigned unless that would be empty", async () => {
-    const { byRole, defaultRoleFilter } = await import("../client/ui/filters");
-    const items = [item("a", ["author"]), item("b", ["author", "assignee"]), item("c", ["assignee"])];
+  it("resolves me to the viewer and drops or maps the filters an issue does not have", async () => {
+    const { DEFAULT_LIST_FILTERS, itemFilters, ME } = await import("../client/ui/filters");
+    assert.deepEqual(itemFilters("mr", { ...DEFAULT_LIST_FILTERS, reviewer: "sam", state: "merged" }, "jo"), {
+      kind: "mr",
+      author: null,
+      assignee: "jo",
+      reviewer: "sam",
+      state: "merged",
+    });
     assert.deepEqual(
-      byRole(items, "assignee").map((entry) => entry.reference),
-      ["b", "c"],
+      itemFilters("issue", { author: ME, assignee: null, reviewer: "sam", state: "all" }, "jo"),
+      {
+        kind: "issue",
+        author: "jo",
+        assignee: null,
+        reviewer: null,
+        state: "all",
+      },
+    );
+    assert.equal(itemFilters("issue", { ...DEFAULT_LIST_FILTERS, state: "merged" }, "jo").state, "closed");
+  });
+
+  it("lists everyone on the items, the most frequent first", async () => {
+    const { peopleIn } = await import("../client/ui/filters");
+    assert.deepEqual(
+      peopleIn([item("mira", ["jo"], ["sam"]), item("jo", ["jo"]), item("sam", ["nadia"])]).map(
+        (entry) => entry.username,
+      ),
+      ["jo", "sam", "mira", "nadia"],
+    );
+  });
+
+  it("keeps the known people that match, then the found ones, each once", async () => {
+    const { matchingPeople } = await import("../client/ui/filters");
+    const known = [person("jo"), person("mira"), person("sam")];
+    assert.deepEqual(
+      matchingPeople(known, "").map((entry) => entry.username),
+      ["jo", "mira", "sam"],
     );
     assert.deepEqual(
-      byRole(items, "author").map((entry) => entry.reference),
-      ["a", "b"],
+      matchingPeople(known, "@MI", [person("sam"), person("mike")]).map((entry) => entry.username),
+      ["mira", "sam", "mike"],
     );
-    assert.equal(byRole(items, "all").length, 3);
-    assert.equal(defaultRoleFilter(items), "assignee");
-    assert.equal(defaultRoleFilter([item("a", ["author"])]), "all");
   });
 });
 

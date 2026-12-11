@@ -41,6 +41,7 @@ function mrRow(row: {
   status: string;
   mergeStatus?: string;
   draft?: boolean;
+  state?: string;
   author: Person;
   assignees: Person[];
   reviewers: Person[];
@@ -49,6 +50,7 @@ function mrRow(row: {
   return {
     iid: row.iid,
     title: row.title,
+    state: row.state ?? "opened",
     webUrl: `${DEMO_HOST}/${PROJECT}/-/merge_requests/${row.iid}`,
     reference: `${PROJECT}!${row.iid}`,
     updatedAt: ago(row.hours),
@@ -68,6 +70,7 @@ function issueRow(row: {
   title: string;
   hours: number;
   notes: number;
+  state?: string;
   author: Person;
   assignees: Person[];
   labels: ReturnType<typeof label>[];
@@ -75,6 +78,7 @@ function issueRow(row: {
   return {
     iid: row.iid,
     title: row.title,
+    state: row.state ?? "opened",
     webUrl: `${DEMO_HOST}/${PROJECT}/-/issues/${row.iid}`,
     reference: `${PROJECT}#${row.iid}`,
     updatedAt: ago(row.hours),
@@ -138,7 +142,76 @@ const MRS = {
       labels: [FRONTEND],
     }),
   ],
+  finished: [
+    mrRow({
+      iid: "122",
+      title: "Upgrade the build to Node 22",
+      hours: 50,
+      notes: 2,
+      status: "SUCCESS",
+      mergeStatus: "not_open",
+      state: "merged",
+      author: you,
+      assignees: [you],
+      reviewers: [sam],
+      labels: [BACKEND],
+    }),
+    mrRow({
+      iid: "119",
+      title: "Try a runtime theme switch",
+      hours: 120,
+      notes: 6,
+      status: "FAILED",
+      mergeStatus: "not_open",
+      state: "closed",
+      author: mira,
+      assignees: [mira, you],
+      reviewers: [nadia],
+      labels: [FRONTEND],
+    }),
+  ],
 };
+
+type DemoRow = {
+  state: string;
+  author: Person;
+  assignees: { nodes: Person[] };
+  reviewers?: { nodes: Person[] };
+};
+
+function demoMatches(row: DemoRow, filters: Record<string, unknown>): boolean {
+  const has = (people: { nodes: Person[] } | undefined, username: unknown) =>
+    typeof username !== "string" || (people?.nodes ?? []).some((entry) => entry.username === username);
+  return (
+    (typeof filters.author !== "string" || row.author.username === filters.author) &&
+    has(row.assignees, filters.assignee) &&
+    has(row.reviewers, filters.reviewer) &&
+    (typeof filters.state !== "string" || filters.state === "all" || row.state === filters.state)
+  );
+}
+
+function demoMergeRequestList(query: string, variables: Record<string, unknown>) {
+  const role = query.includes("assignedMergeRequests")
+    ? "assignee"
+    : query.includes("authoredMergeRequests")
+      ? "author"
+      : query.includes("reviewRequestedMergeRequests")
+        ? "reviewer"
+        : null;
+  const filters = role ? { ...variables, [role]: variables.user } : variables;
+  const rows = nodes(
+    [...MRS.authored, ...MRS.review, ...MRS.finished].filter((row) => demoMatches(row, filters)),
+  );
+  return role ? { user: { mergeRequests: rows } } : { mergeRequests: rows };
+}
+
+function demoIssueList(variables: Record<string, unknown>) {
+  const assignee = Array.isArray(variables.assignee) ? variables.assignee[0] : null;
+  const rows = [...ISSUES.assigned, ...ISSUES.authored, ...ISSUES.closed].filter((row) =>
+    demoMatches(row, { ...variables, assignee }),
+  );
+  return { issues: nodes(rows) };
+}
 
 const ISSUES = {
   assigned: [
@@ -161,6 +234,18 @@ const ISSUES = {
       author: you,
       assignees: [nadia],
       labels: [ENHANCEMENT],
+    }),
+  ],
+  closed: [
+    issueRow({
+      iid: "76",
+      title: "Session expires during checkout",
+      hours: 70,
+      notes: 3,
+      state: "closed",
+      author: sam,
+      assignees: [you],
+      labels: [BUG],
     }),
   ],
 };
@@ -341,6 +426,41 @@ function mrDetail(iid: string) {
       ]),
     };
   }
+  const finished = MRS.finished.find((row) => row.iid === iid);
+  if (finished) {
+    return {
+      ...base,
+      createdAt: ago(finished.state === "merged" ? 70 : 160),
+      title: finished.title,
+      state: finished.state,
+      description: "",
+      descriptionHtml: "",
+      draft: false,
+      sourceBranch: `${iid}-${finished.title.toLowerCase().replaceAll(" ", "-")}`,
+      targetBranch: "main",
+      detailedMergeStatus: "not_open",
+      approved: finished.state === "merged",
+      mergeable: false,
+      conflicts: false,
+      autoMergeEnabled: false,
+      availableAutoMergeStrategies: [],
+      shouldBeRebased: false,
+      rebaseInProgress: false,
+      approvedBy: nodes(finished.state === "merged" ? [{ username: sam.username }] : []),
+      awardEmoji: award("thumbsup", "👍", []),
+      author: finished.author,
+      assignees: finished.assignees,
+      reviewers: finished.reviewers,
+      headPipeline: finished.headPipeline,
+      pipelines: mrPipelines(iid, finished.headPipeline.status),
+      labels: nodes(
+        finished.labels.nodes.map((entry, index) =>
+          labelWithId(`gid://gitlab/Label/${20 + index}`, entry.title, entry.color),
+        ),
+      ),
+      discussions: nodes([]),
+    };
+  }
   if (iid === "126") {
     return {
       ...base,
@@ -437,6 +557,25 @@ function issueDetail(iid: string) {
     userPermissions: { canEdit: true, canComment: true },
     milestone: { title: "Sprint 24" },
   };
+  const closed = ISSUES.closed.find((row) => row.iid === iid);
+  if (closed) {
+    return {
+      ...common,
+      state: closed.state,
+      title: closed.title,
+      description: "",
+      descriptionHtml: "",
+      author: closed.author,
+      assignees: closed.assignees,
+      labels: nodes(
+        closed.labels.nodes.map((entry, index) =>
+          labelWithId(`gid://gitlab/Label/${30 + index}`, entry.title, entry.color),
+        ),
+      ),
+      awardEmoji: award("", "", []),
+      discussions: nodes([]),
+    };
+  }
   if (iid === "88") {
     return {
       ...common,
@@ -879,6 +1018,20 @@ function graphqlData(query: string, variables: Record<string, unknown>): unknown
       return issueLinks(variables);
     case "PaseoGitLabSearchUsers":
       return { project: { autocompleteUsers: [you, mira, sam, nadia] } };
+    case "PaseoGitLabUsers": {
+      const term = String(variables.search ?? "").toLowerCase();
+      return {
+        users: nodes(
+          [you, mira, sam, nadia].filter(
+            (entry) => entry.username.includes(term) || entry.name.toLowerCase().includes(term),
+          ),
+        ),
+      };
+    }
+    case "PaseoGitLabIssueList":
+      return demoIssueList(variables);
+    case "PaseoGitLabMergeRequestList":
+      return demoMergeRequestList(query, variables);
     case "PaseoGitLabSearchLabels":
       return {
         project: {

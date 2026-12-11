@@ -25,7 +25,7 @@ systems) or through the `glab` CLI's existing login, so it never needs a browser
 - [Install](#install)
 - [Connect a GitLab](#connect-a-gitlab)
 - [Try it without an account: demo mode](#try-it-without-an-account-demo-mode)
-- [The panel](#the-panel) — To-Do, Issues, MRs, Review, Search
+- [The panel](#the-panel) — To-Do, Issues, MRs, Search
 - [Issue and merge-request detail](#issue-and-merge-request-detail)
 - [Reviewing a merge request](#reviewing-a-merge-request) — diff, threads, review stack
 - [Merge, approvals, rebase and conflicts](#merge-approvals-rebase-and-conflicts)
@@ -105,29 +105,33 @@ a reference such as `group/project#12`, also with a prefix or suffix (`feat/grou
 `group/project#12-hotfix`), `project#12` for a project in the same group, or a bare `#12` for an issue
 in the workspace's project.
 
-Five tabs, each with a count:
+Four tabs, the first three with a count. The panel opens on the tab you used last.
 
-| Tab        | Shows                                                                              |
-| ---------- | ---------------------------------------------------------------------------------- |
-| **To-Do**  | Your pending GitLab to-dos, each opening its issue or MR; mark done in place.      |
-| **Issues** | Issues you author or are assigned, with a role filter (Assigned / Created / All).  |
-| **MRs**    | Your merge requests, same role filter, with pipeline status, reviewers and labels. |
-| **Review** | Merge requests waiting for **your** review.                                        |
-| **Search** | A query builder over issues or MRs, with saved queries.                            |
+| Tab        | Shows                                                                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **To-Do**  | Your pending GitLab to-dos, each opening its issue or MR; mark done in place.                                                             |
+| **Issues** | Issues across projects, filtered by assignee, author and status (Open, Closed, All); your open ones by default.                           |
+| **MRs**    | Merge requests across projects, filtered by assignee, author, reviewer and status (Open, Merged, Closed, All); your open ones by default. |
+| **Search** | A query builder over issues or MRs, with saved queries.                                                                                   |
 
 Every row shows the reference, age, comment count, merge status, labels, and the
-assignees, reviewers and author with their avatars.
+assignees, reviewers and author with their avatars. A merged or closed item says so.
 
-On Issues, MRs and Review, **Labels** filters the list down to the items that carry every label you
-pick, from the labels actually present in it. The choice is remembered per tab.
+On Issues and MRs the filters sit in one row above the list, which scrolls sideways when the panel is
+narrow. **Assignee**, **Author** and **Reviewer** open a list of people: you first, then the people on
+your issues and merge requests; typing three letters or more searches everyone on the GitLab. **Anyone**
+drops the filter; with no person picked, the list shows the most recently updated items you can see on
+the GitLab (for merge requests, GitLab 19.3 or later). Merge requests waiting for your
+review are the MRs tab with **Reviewer** set to you. **Labels** filters the list down to the items that
+carry every label you pick, from the labels actually present in it. The filters are remembered per tab.
 
 | To-Do                               | Issues                                 | Merge requests                                         |
 | ----------------------------------- | -------------------------------------- | ------------------------------------------------------ |
 | ![To-Do](docs/screenshots/todo.png) | ![Issues](docs/screenshots/issues.png) | ![Merge requests](docs/screenshots/merge-requests.png) |
 
-| Review requests                        | Search with saved queries              |
-| -------------------------------------- | -------------------------------------- |
-| ![Review](docs/screenshots/review.png) | ![Search](docs/screenshots/search.png) |
+| Search with saved queries              |
+| -------------------------------------- |
+| ![Search](docs/screenshots/search.png) |
 
 ## Issue and merge-request detail
 

@@ -78,6 +78,8 @@ import {
   jobActionRpc,
   jobLogRpc,
   listsRpc,
+  itemListRpc,
+  usersRpc,
   pipelineActionRpc,
   pipelineRpc,
   resolveRpc,
@@ -115,6 +117,7 @@ export default function contribute(server: PluginServerContext): PluginCleanup {
   handle(authConnectRpc, (input) => connect(deps, input));
   handle(authDisconnectRpc, () => disconnect(deps));
   handle(listsRpc, handlers.lists);
+  handle(itemListRpc, (input) => handlers.items(input));
   handle(detailRpc, (input) => handlers.detail(input));
   handle(addNoteRpc, (input) => handlers.addNote(input));
   handle(updateNoteRpc, (input) => handlers.updateNote(input));
@@ -123,6 +126,7 @@ export default function contribute(server: PluginServerContext): PluginCleanup {
   handle(setPeopleRpc, (input) => handlers.setPeople(input));
   handle(setLabelsRpc, (input) => handlers.setLabels(input));
   handle(searchUsersRpc, (input) => handlers.searchUsers(input));
+  handle(usersRpc, (input) => handlers.users(input));
   handle(searchLabelsRpc, (input) => handlers.searchLabels(input));
   handle(diffsRpc, (input) => handlers.diffs(input));
   handle(addDiffNoteRpc, (input) => handlers.addDiffNote(input));

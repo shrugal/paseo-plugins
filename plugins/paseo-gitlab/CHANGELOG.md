@@ -11,15 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The MR diff and the repository's commit and compare diffs mark their new-side lines for the LSP plugin, which adds hover documentation, go to definition, references and squiggles to them when the workspace is a checkout of the project.
 - A merge request's Branches row has the issue row's switch button for the source branch, or a checkmark when it is checked out. It shows when the workspace is a checkout of the project the source branch is in, so a branch in a fork is not switched to the upstream branch of the same name, and not after the source branch was deleted.
+- Issues and MRs filter by status (Open, Closed, All, and Merged on MRs; Open by default), and a merged or closed row says so. The MRs tab also filters by reviewer.
+- The panel remembers its tab and its filters, also when an item is opened and closed.
 
 ### Changed
 
 - Diffs and the repository's file viewer are highlighted with the parsers of Paseo's editor, for every language it knows, with the old line tokenizer as the fallback on phones or when Paseo's parsers cannot be found. The old and new sides of a hunk are parsed apart, so a comment opened in removed lines no longer colors the added ones, and a file whose hidden lines were loaded is parsed whole.
 - An issue's Branch row marks the branch that is checked out with a checkmark instead of a dimmed switch button.
 - **Resolve with agent** asks the agent to rebase the source branch onto the target branch and push it with `--force-with-lease`, instead of merging the target branch in without force-pushing.
+- Issues and MRs filter by **Assignee** and **Author** (and **Reviewer** on MRs) instead of the Assigned / Created / All switch. Each opens a list of people with you first, searches everyone on the GitLab, and defaults to assigned to you; the lists come from GitLab with these filters instead of being cut from your own items. With no person picked, they show everything you can see (merge requests from GitLab 19.3 on).
+- The filter chips of Issues and MRs stay in one row, which scrolls sideways (also with the mouse wheel) when the panel is narrow.
 
 ### Removed
 
+- The Review tab. Its merge requests are the MRs tab with **Reviewer** set to you, and the header badge still counts them.
 - The event router, subscriptions, the coordinator, `gitlab snapshot`, `gitlab daemon`, the `routing-gitlab-events` skill and the event settings. They were built on `paseo-fleet-kit` and the channels protocol, which this repository no longer carries. The MCP server drops `gitlab_subscribe`, `gitlab_unsubscribe`, `gitlab_list_subscriptions` and `gitlab_set_coordinator`.
 
 ### Fixed

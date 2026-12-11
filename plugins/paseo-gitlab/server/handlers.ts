@@ -6,6 +6,7 @@ import type {
   DiffLine,
   DiffRefs,
   IssueLink,
+  ItemFilters,
   ItemRef,
   RelatedMergeRequest,
   JobLog,
@@ -77,6 +78,10 @@ import {
   referenceVariables,
   RUN_PIPELINE_MUTATION,
   searchQuery,
+  itemListRequest,
+  toItemList,
+  type RawItemList,
+  USERS_QUERY,
   searchVariables,
   toSearchResults,
   type RawSearchResult,
@@ -304,6 +309,40 @@ export function createHandlers(deps: AuthDeps) {
         assignedIssues: issues.assignedIssues,
         authoredIssues: issues.authoredIssues,
       });
+    },
+
+    async items(filters: ItemFilters): Promise<{ items: ListItem[] }> {
+      const connection = await requireConnection(deps);
+      const request = itemListRequest(filters);
+      try {
+        const raw = await graphql<RawItemList>(connection, request.query, request.variables, deps.fetch);
+        return { items: toItemList(filters.kind, raw) };
+      } catch (error) {
+        if (
+          error instanceof GitLabError &&
+          /'mergeRequests' doesn't exist on type 'Query'/.test(error.message)
+        ) {
+          throw new GitLabError(
+            "Listing every merge request needs GitLab 19.3 or later. Pick an assignee, author or reviewer.",
+          );
+        }
+        throw error;
+      }
+    },
+
+    async users(input: { search: string }): Promise<{ users: Person[] }> {
+      const search = input.search.trim();
+      if (!search) {
+        return { users: [] };
+      }
+      const connection = await requireConnection(deps);
+      const data = await graphql<{ users: { nodes: Person[] } | null }>(
+        connection,
+        USERS_QUERY,
+        { search },
+        deps.fetch,
+      );
+      return { users: data.users?.nodes ?? [] };
     },
 
     async detail(ref: ItemRef): Promise<Detail> {

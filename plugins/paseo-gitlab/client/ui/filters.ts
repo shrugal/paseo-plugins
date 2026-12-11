@@ -1,19 +1,60 @@
-import type { Label, ListItem } from "../../shared/contract";
+import type { ItemFilters, ItemKind, Label, ListItem, Person } from "../../shared/contract";
 
-export type RoleFilter = "assignee" | "author" | "all";
+export const ME = "@me";
 
-export const ROLE_FILTERS: { id: RoleFilter; label: string; empty: string }[] = [
-  { id: "assignee", label: "Assigned to me", empty: "Nothing open is assigned to you." },
-  { id: "author", label: "Created by me", empty: "Nothing open was created by you." },
-  { id: "all", label: "All", empty: "Nothing open is yours." },
-];
+export type ListFilters = Omit<ItemFilters, "kind">;
 
-export function byRole(items: ListItem[], filter: RoleFilter): ListItem[] {
-  return filter === "all" ? items : items.filter((item) => item.roles.includes(filter));
+export const DEFAULT_LIST_FILTERS: ListFilters = {
+  author: null,
+  assignee: ME,
+  reviewer: null,
+  state: "opened",
+};
+
+export const PERSON_ROLES = {
+  issue: ["assignee", "author"],
+  mr: ["assignee", "author", "reviewer"],
+} as const satisfies Record<ItemKind, readonly (keyof ListFilters)[]>;
+
+export type PersonRole = (typeof PERSON_ROLES)["mr"][number];
+
+export function itemFilters(kind: ItemKind, filters: ListFilters, viewer: string): ItemFilters {
+  const resolve = (value: string | null) => (value === ME ? viewer : value);
+  return {
+    kind,
+    author: resolve(filters.author),
+    assignee: resolve(filters.assignee),
+    reviewer: kind === "mr" ? resolve(filters.reviewer) : null,
+    state: kind === "issue" && filters.state === "merged" ? "closed" : filters.state,
+  };
 }
 
-export function defaultRoleFilter(items: ListItem[]): RoleFilter {
-  return byRole(items, "assignee").length > 0 ? "assignee" : "all";
+export function peopleIn(items: ListItem[]): Person[] {
+  const byUsername = new Map<string, { person: Person; count: number }>();
+  for (const item of items) {
+    for (const person of [...(item.author ? [item.author] : []), ...item.assignees, ...item.reviewers]) {
+      const entry = byUsername.get(person.username) ?? { person, count: 0 };
+      entry.count += 1;
+      byUsername.set(person.username, entry);
+    }
+  }
+  return [...byUsername.values()]
+    .sort((a, b) => b.count - a.count || a.person.name.localeCompare(b.person.name))
+    .map((entry) => entry.person);
+}
+
+export function matchingPeople(known: Person[], term: string, found: Person[] = []): Person[] {
+  const needle = term.trim().replace(/^@/, "").toLowerCase();
+  const matches = (person: Person) =>
+    !needle || person.username.toLowerCase().includes(needle) || person.name.toLowerCase().includes(needle);
+  const seen = new Set<string>();
+  return [...known.filter(matches), ...found].filter((person) => {
+    if (seen.has(person.username)) {
+      return false;
+    }
+    seen.add(person.username);
+    return true;
+  });
 }
 
 export function labelsIn(items: ListItem[]): { label: Label; count: number }[] {

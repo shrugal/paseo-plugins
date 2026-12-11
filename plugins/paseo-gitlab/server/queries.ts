@@ -5,6 +5,7 @@ import type {
   Detail,
   Discussion,
   IssueLink,
+  ItemFilters,
   ItemKind,
   ItemRef,
   Job,
@@ -30,12 +31,12 @@ const PIPELINE_SUMMARY = "id iid status ref createdAt project { fullPath }";
 export const MR_PIPELINE_LIMIT = 10;
 
 const MR_ROW = `
-  iid title webUrl reference(full: true) updatedAt userNotesCount draft detailedMergeStatus
+  iid title state webUrl reference(full: true) updatedAt userNotesCount draft detailedMergeStatus
   headPipeline { iid status }
   ${PEOPLE} reviewers { nodes { ${PERSON} } }
   ${LABELS}`;
 
-const ISSUE_ROW = `iid title webUrl reference(full: true) updatedAt userNotesCount confidential ${PEOPLE} ${LABELS}`;
+const ISSUE_ROW = `iid title state webUrl reference(full: true) updatedAt userNotesCount confidential ${PEOPLE} ${LABELS}`;
 
 const LIST_ARGS = "state: opened, first: 50, sort: UPDATED_DESC";
 
@@ -66,6 +67,75 @@ query PaseoGitLabMyIssues($me: String!) {
   authoredIssues: issues(authorUsername: $me, ${LIST_ARGS}) { nodes { ${ISSUE_ROW} } }
 }`,
 } as const;
+
+const MR_LIST_FIELD = {
+  assignee: "assignedMergeRequests",
+  author: "authoredMergeRequests",
+  reviewer: "reviewRequestedMergeRequests",
+} as const;
+
+const MR_LIST_ARGUMENT = {
+  author: "authorUsername",
+  assignee: "assigneeUsername",
+  reviewer: "reviewerUsername",
+} as const;
+
+export function itemListRequest(filters: ItemFilters): { query: string; variables: Record<string, unknown> } {
+  const state = filters.kind === "issue" && filters.state === "merged" ? "closed" : filters.state;
+  if (filters.kind === "issue") {
+    return {
+      query: `
+query PaseoGitLabIssueList($author: String, $assignee: [String!], $state: IssuableState) {
+  issues(authorUsername: $author, assigneeUsernames: $assignee, state: $state, first: 50, sort: UPDATED_DESC) {
+    nodes { ${ISSUE_ROW} }
+  }
+}`,
+      variables: { author: filters.author, assignee: filters.assignee ? [filters.assignee] : null, state },
+    };
+  }
+  const root = (["assignee", "author", "reviewer"] as const).find((role) => filters[role]);
+  if (!root) {
+    return {
+      query: `
+query PaseoGitLabMergeRequestList($state: MergeRequestState) {
+  mergeRequests(state: $state, first: 50, sort: UPDATED_DESC) { nodes { ${MR_ROW} } }
+}`,
+      variables: { state },
+    };
+  }
+  const others = (["author", "assignee", "reviewer"] as const).filter((role) => role !== root);
+  return {
+    query: `
+query PaseoGitLabMergeRequestList($user: String!, ${others.map((role) => `$${role}: String`).join(", ")}, $state: MergeRequestState) {
+  user(username: $user) {
+    mergeRequests: ${MR_LIST_FIELD[root]}(${others.map((role) => `${MR_LIST_ARGUMENT[role]}: $${role}`).join(", ")}, state: $state, first: 50, sort: UPDATED_DESC) {
+      nodes { ${MR_ROW} }
+    }
+  }
+}`,
+    variables: {
+      user: filters[root],
+      ...Object.fromEntries(others.map((role) => [role, filters[role]])),
+      state,
+    },
+  };
+}
+
+export interface RawItemList {
+  issues?: Nodes<RawRow>;
+  mergeRequests?: Nodes<RawRow>;
+  user?: { mergeRequests: Nodes<RawRow> } | null;
+}
+
+export function toItemList(kind: ItemKind, raw: RawItemList): ListItem[] {
+  const rows = kind === "issue" ? nodes(raw.issues) : nodes(raw.user?.mergeRequests ?? raw.mergeRequests);
+  return rows.map((row) => toListItem(kind, row, []));
+}
+
+export const USERS_QUERY = `
+query PaseoGitLabUsers($search: String!) {
+  users(search: $search, first: 20) { nodes { ${PERSON} } }
+}`;
 
 const DISCUSSIONS = `
   discussions(first: 100) {
@@ -277,6 +347,7 @@ interface RawLabel {
 interface RawRow {
   iid: string;
   title: string;
+  state?: string | null;
   webUrl: string;
   reference: string;
   updatedAt: string;
@@ -491,6 +562,7 @@ function toListItem(kind: ItemKind, row: RawRow, roles: ListItem["roles"]): List
     confidential: row.confidential ?? false,
     pipelineStatus: row.headPipeline?.status ?? null,
     mergeStatus: row.detailedMergeStatus ?? null,
+    state: row.state ?? null,
     roles,
     author: row.author ?? null,
     assignees: nodes(row.assignees),
