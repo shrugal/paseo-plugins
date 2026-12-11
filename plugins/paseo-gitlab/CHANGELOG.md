@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Resolve with agent** asks the agent to rebase the source branch onto the target branch and push it with `--force-with-lease`, instead of merging the target branch in without force-pushing.
 - Issues and MRs filter by **Assignee** and **Author** (and **Reviewer** on MRs) instead of the Assigned / Created / All switch. Each opens a list of people with you first, searches everyone on the GitLab, and defaults to assigned to you; the lists come from GitLab with these filters instead of being cut from your own items. With no person picked, they show everything you can see (merge requests from GitLab 19.3 on).
 - The filter chips of Issues and MRs stay in one row, which scrolls sideways (also with the mouse wheel) when the panel is narrow.
+- A filtered issue or MR list leaves out of its rows what the filters already say: the selected labels and the filtered assignee, author or reviewer. A row's Assignee, Author or Reviewer line is hidden when nobody else is left on it.
 
 ### Removed
 

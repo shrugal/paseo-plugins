@@ -567,6 +567,32 @@ describe("list filters", () => {
       ["mira", "sam", "mike"],
     );
   });
+
+  it("leaves out of a row the people and labels the list is filtered by", async () => {
+    const { rowDetails } = await import("../client/ui/filters");
+    const label = (title: string) => ({ title, color: "#000", textColor: "#fff" });
+    const row = { ...item("mira", ["jo", "sam"], ["nadia"]), labels: [label("bug"), label("ui")] };
+    const usernames = (people: { username: string }[] | null) =>
+      people?.map((entry) => entry.username) ?? null;
+    const shown = rowDetails(row, null);
+    assert.deepEqual(
+      [usernames(shown.assignees), usernames(shown.reviewers), usernames(shown.authors)],
+      [["jo", "sam"], ["nadia"], ["mira"]],
+    );
+    assert.deepEqual(
+      shown.labels.map((entry) => entry.title),
+      ["bug", "ui"],
+    );
+    const filtered = rowDetails(row, { author: "mira", assignee: "jo", reviewer: "nadia", labels: ["bug"] });
+    assert.deepEqual(
+      [usernames(filtered.assignees), usernames(filtered.reviewers), usernames(filtered.authors)],
+      [["sam"], null, null],
+    );
+    assert.deepEqual(
+      filtered.labels.map((entry) => entry.title),
+      ["ui"],
+    );
+  });
 });
 
 describe("label filters", () => {

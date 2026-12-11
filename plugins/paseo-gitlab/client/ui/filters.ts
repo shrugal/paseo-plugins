@@ -71,6 +71,25 @@ export function labelsIn(items: ListItem[]): { label: Label; count: number }[] {
   );
 }
 
+export type RowFilters = Pick<ItemFilters, "author" | "assignee" | "reviewer"> & { labels: string[] };
+
+function unlisted(people: Person[], username: string | null): Person[] | null {
+  if (username === null) {
+    return people;
+  }
+  const rest = people.filter((person) => person.username !== username);
+  return rest.length > 0 ? rest : null;
+}
+
+export function rowDetails(item: ListItem, filters: RowFilters | null) {
+  return {
+    labels: item.labels.filter((label) => !filters?.labels.includes(label.title)),
+    assignees: unlisted(item.assignees, filters?.assignee ?? null),
+    reviewers: unlisted(item.reviewers, filters?.reviewer ?? null),
+    authors: unlisted(item.author ? [item.author] : [], filters?.author ?? null),
+  };
+}
+
 export function byLabels(items: ListItem[], selected: string[]): ListItem[] {
   if (selected.length === 0) {
     return items;

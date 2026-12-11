@@ -28,8 +28,10 @@ import {
   ME,
   peopleIn,
   PERSON_ROLES,
+  rowDetails,
   type ListFilters,
   type PersonRole,
+  type RowFilters,
 } from "./filters";
 import { humanize, mergeStatusLabel, shortReference, timeAgo } from "./format";
 import { useDebounced } from "./picker";
@@ -82,8 +84,31 @@ function PeopleLine({ label, people, styles }: { label: string; people: Person[]
   );
 }
 
-export function ItemRow({ item, onOpen, ui }: { item: ListItem; onOpen: (ref: ItemRef) => void; ui: Ui }) {
+export function ItemRow({
+  item,
+  onOpen,
+  ui,
+  filters = null,
+}: {
+  item: ListItem;
+  onOpen: (ref: ItemRef) => void;
+  ui: Ui;
+  filters?: RowFilters | null;
+}) {
   const { styles, theme } = ui;
+  const details = rowDetails(item, filters);
+  const people = [
+    details.assignees && {
+      label: item.assignees.length > 1 ? "Assignees" : "Assignee",
+      people: details.assignees,
+    },
+    item.kind === "mr"
+      ? details.reviewers && {
+          label: item.reviewers.length > 1 ? "Reviewers" : "Reviewer",
+          people: details.reviewers,
+        }
+      : details.authors && { label: "Author", people: details.authors },
+  ].filter((line) => line !== null);
   const finished = item.state !== null && item.state !== "opened";
   const mergeStatus =
     item.kind === "mr" && !finished && item.mergeStatus !== "DRAFT_STATUS"
@@ -131,25 +156,16 @@ export function ItemRow({ item, onOpen, ui }: { item: ListItem; onOpen: (ref: It
               ) : null}
             </View>
           ) : null}
-          <Labels labels={item.labels} styles={styles} />
+          <Labels labels={details.labels} styles={styles} />
         </View>
       </View>
-      <View style={{ gap: 4, paddingLeft: 18 }}>
-        <PeopleLine
-          label={item.assignees.length > 1 ? "Assignees" : "Assignee"}
-          people={item.assignees}
-          styles={styles}
-        />
-        {item.kind === "mr" ? (
-          <PeopleLine
-            label={item.reviewers.length > 1 ? "Reviewers" : "Reviewer"}
-            people={item.reviewers}
-            styles={styles}
-          />
-        ) : (
-          <PeopleLine label="Author" people={item.author ? [item.author] : []} styles={styles} />
-        )}
-      </View>
+      {people.length > 0 ? (
+        <View style={{ gap: 4, paddingLeft: 18 }}>
+          {people.map((line) => (
+            <PeopleLine key={line.label} label={line.label} people={line.people} styles={styles} />
+          ))}
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -666,6 +682,12 @@ export function ItemLists({ lists, onOpen, ui }: { lists: Lists; onOpen: (ref: I
     ? labelFilters[listTab].filter((title) => present.some((entry) => entry.label.title === title))
     : [];
   const items = byLabels(unfiltered, selectedLabels);
+  const rowFilters: RowFilters = {
+    author: current.author,
+    assignee: current.assignee,
+    reviewer: current.reviewer,
+    labels: selectedLabels,
+  };
   const counts: Partial<Record<TabId, number>> = {
     todos: lists.todos.length,
     issues: issues.data?.items.length,
@@ -748,7 +770,7 @@ export function ItemLists({ lists, onOpen, ui }: { lists: Lists; onOpen: (ref: I
     listBody = items.map((item, index) => (
       <Fragment key={`${item.kind}:${item.reference}`}>
         {index > 0 ? <View style={styles.divider} /> : null}
-        <ItemRow item={item} onOpen={onOpen} ui={ui} />
+        <ItemRow item={item} onOpen={onOpen} ui={ui} filters={rowFilters} />
       </Fragment>
     ));
   }
