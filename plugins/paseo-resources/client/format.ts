@@ -28,3 +28,14 @@ export const ratio = (used: number, total: number) => (total > 0 ? Math.min(1, u
 
 /** "1 volume", "3 volumes". */
 export const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** How long a query took: "0.8 s", "14 s". */
+export const seconds = (ms: number) => `${ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)} s`;
+
+/** A wait or an age, rounded: "15 s", "10 min", "2 h". */
+export function span(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 90) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`;
+}

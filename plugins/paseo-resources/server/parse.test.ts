@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reclaimed } from "./docker";
+import { apiAtLeast, parseContainerSizes, parseDiskUsage, reclaimed } from "./docker";
 import { parseSize } from "./exec";
 import {
   appName,
@@ -25,6 +25,85 @@ test("reclaimed space from docker and from buildx", () => {
   assert.equal(reclaimed("Deleted Images:\n...\nTotal reclaimed space: 1.2GB\n"), "1.2GB");
   assert.equal(reclaimed("ID\tRECLAIMABLE\tSIZE\nabc\ttrue\t12MB\nTotal:\t6.3GB\n"), "6.3GB");
   assert.equal(reclaimed(""), "0B");
+});
+
+test("API versions: /system/df takes type from 1.42 on", () => {
+  assert.equal(apiAtLeast("1.43", "1.42"), true);
+  assert.equal(apiAtLeast("1.42", "1.42"), true);
+  assert.equal(apiAtLeast("1.41", "1.42"), false);
+  assert.equal(apiAtLeast("1.9", "1.42"), false);
+  assert.equal(apiAtLeast("2.0", "1.42"), true);
+});
+
+test("disk usage from the API: Docker 24's CLI sums, with each type from its own request", () => {
+  assert.deepEqual(
+    parseDiskUsage({
+      LayersSize: 1000,
+      Images: [
+        { Containers: 1, Size: 600, SharedSize: 100 },
+        { Containers: 0, Size: 400, SharedSize: 100 },
+        { Containers: 2, Size: -1, SharedSize: -1 },
+      ],
+      Volumes: [
+        { UsageData: { Size: 300, RefCount: 1 } },
+        { UsageData: { Size: 200, RefCount: 0 } },
+        { UsageData: { Size: -1, RefCount: 0 } },
+        { UsageData: null },
+      ],
+      BuildCache: [
+        { Size: 50, InUse: true, Shared: false },
+        { Size: 70, InUse: false, Shared: false },
+        { Size: 999, InUse: false, Shared: true },
+      ],
+    }),
+    {
+      // in use: 600 - 100 of the image a container runs
+      images: { sizeBytes: 1000, reclaimableBytes: 500 },
+      volumes: { sizeBytes: 500, reclaimableBytes: 200 },
+      buildCache: { sizeBytes: 120, reclaimableBytes: 70 },
+    },
+  );
+  // a type nobody asked for comes back as null from Docker 24
+  assert.deepEqual(parseDiskUsage({ LayersSize: 0, Images: null, Volumes: null, BuildCache: null }), {
+    images: { sizeBytes: 0, reclaimableBytes: 0 },
+    volumes: { sizeBytes: 0, reclaimableBytes: 0 },
+    buildCache: { sizeBytes: 0, reclaimableBytes: 0 },
+  });
+});
+
+test("disk usage from the API: the daemon's own totals from API 1.52 on", () => {
+  const totals = (size: number, reclaimable: number) => ({ TotalSize: size, Reclaimable: reclaimable });
+  assert.deepEqual(
+    parseDiskUsage({
+      LayersSize: 1000,
+      Images: [{ Containers: 1, Size: 600, SharedSize: 100 }],
+      ImageUsage: totals(1000, 400),
+      VolumeUsage: totals(500, 200),
+      BuildCacheUsage: totals(4000, 35),
+    }),
+    {
+      images: { sizeBytes: 1000, reclaimableBytes: 400 },
+      volumes: { sizeBytes: 500, reclaimableBytes: 200 },
+      buildCache: { sizeBytes: 4000, reclaimableBytes: 35 },
+    },
+  );
+});
+
+test("container sizes: writable layers by short ID; a stopped one's is reclaimable", () => {
+  const sizes = parseContainerSizes([
+    { Id: "a".repeat(64), State: "running", SizeRw: 100 },
+    { Id: "b".repeat(64), State: "exited", SizeRw: 50 },
+    { Id: "c".repeat(12), State: "exited" },
+  ]);
+  assert.equal(sizes.byId.get("a".repeat(12)), 100);
+  assert.equal(sizes.byId.get("c".repeat(12)), 0);
+  assert.deepEqual(sizes.total, { sizeBytes: 150, reclaimableBytes: 50 });
+  assert.deepEqual(parseContainerSizes([], { TotalSize: 7, Reclaimable: 3 }).total, {
+    sizeBytes: 7,
+    reclaimableBytes: 3,
+  });
+  // `docker ps --size`: the writable layer, then the image's size
+  assert.equal(parseSize("6.53GB (virtual 9.38GB)"), 6_530_000_000);
 });
 
 test("read-only mounts on macOS and Linux, not errors=remount-ro", () => {

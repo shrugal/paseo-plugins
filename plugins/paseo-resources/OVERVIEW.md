@@ -8,8 +8,9 @@ The sidebar row shows the host's CPU and memory use. The screen adds:
   up as one line with a count. On macOS this includes compressed memory, like Activity Monitor,
   which is usually what fills swap.
 - The top processes by CPU or memory.
-- Docker: disk use by images, volumes, build cache and containers, the running containers, and
-  each Compose project with its containers.
+- Docker: disk use by images, volumes and build cache, the running containers, and each Compose
+  project with its containers. Container sizes come on request, as working them out can keep
+  Docker busy for minutes on some storage drivers, such as btrfs.
 
 Actions:
 
@@ -27,6 +28,11 @@ exists, such as a deleted worktree.
 Works on macOS and Linux hosts. Docker features need the Docker CLI on the host. Install the plugin
 on every host you want to watch and switch between them with the screen's host picker.
 
-The plugin reads `ps`, `top`, `df`, `mount`, `/proc`, `memory_pressure`, `sysctl` and the `docker`
-CLI on the host and sends the results only to your Paseo apps. Nothing goes to agents or third
-parties, and nothing is installed or downloaded.
+While the screen is open, the host asks Docker for its containers every 10 seconds, their CPU and
+memory every 15 and disk use every 10 minutes, and the screen lists these queries with how long
+each took. A query that's slow is asked
+less often, and one that fails waits longer before each retry.
+
+The plugin reads `ps`, `top`, `df`, `mount`, `/proc`, `memory_pressure`, `sysctl`, the `docker`
+CLI and Docker's API socket on the host and sends the results only to your Paseo apps. Nothing goes
+to agents or third parties, and nothing is installed or downloaded.

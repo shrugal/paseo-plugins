@@ -5,16 +5,18 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import {
+  containerSizesRpc,
   dockerActionRpc,
   signalProcessRpc,
   snapshotRpc,
   type Container,
   type DockerProject,
+  type DockerQuery,
   type ProcessInfo,
   type PruneTarget,
   type Snapshot,
 } from "../shared/contracts";
-import { bytes, count, duration, memory, pct, ratio } from "./format";
+import { bytes, count, duration, memory, pct, ratio, seconds, span } from "./format";
 import {
   Button,
   Card,
@@ -336,9 +338,13 @@ function SubTitle({
   );
 }
 
+/** "120 MB written" once container sizes were calculated; a few bytes aren't worth a mention. */
+const written = (x: Container) =>
+  x.sizeBytes !== null && x.sizeBytes >= 1e6 ? `${bytes(x.sizeBytes)} written` : null;
+
 /** "1.2% · 350 MB" for a running container; stats can be missing when `docker stats` timed out. */
 const containerUsage = (x: Container) =>
-  [x.cpuPct === null ? null : pct(x.cpuPct), x.memBytes === null ? null : memory(x.memBytes)]
+  [x.cpuPct === null ? null : pct(x.cpuPct), x.memBytes === null ? null : memory(x.memBytes), written(x)]
     .filter(Boolean)
     .join(" · ");
 
@@ -358,6 +364,7 @@ function DockerSection({
   const c = theme.colors;
   const running = d.containerList.filter((x) => x.state === "running");
   const stopped = d.containerList.length - running.length;
+  const buildCache = d.buildCache?.sizeBytes ?? 0;
   const prune = (title: string, message: string, target: PruneTarget) =>
     ask({
       title,
@@ -392,8 +399,8 @@ function DockerSection({
           "volumes",
         ),
     },
-    d.buildCache.sizeBytes > 0 && {
-      label: `Clear build cache · ${bytes(d.buildCache.sizeBytes)}`,
+    buildCache > 0 && {
+      label: `Clear build cache · ${bytes(buildCache)}`,
       open: () =>
         prune(
           "Clear build cache",
@@ -407,11 +414,19 @@ function DockerSection({
         prune("Delete unused networks", "Deletes networks no container is attached to.", "networks"),
     },
   ].filter((x): x is { label: string; open(): void } => Boolean(x));
-  const unused =
-    d.images.reclaimableBytes +
-    d.volumes.reclaimableBytes +
-    d.buildCache.reclaimableBytes +
-    d.containers.reclaimableBytes;
+  // disk usage comes every few minutes and container sizes only on request: show what's there
+  const parts = [
+    { label: "Images", usage: d.images, color: c.accent },
+    { label: "Volumes", usage: d.volumes, color: c.statusWarning },
+    { label: "Build cache", usage: d.buildCache, color: c.foregroundMuted },
+    { label: "Containers", usage: d.containers, color: c.statusDanger },
+  ].flatMap(({ usage, ...part }) =>
+    usage
+      ? [{ ...part, value: usage.sizeBytes, detail: bytes(usage.sizeBytes), unused: usage.reclaimableBytes }]
+      : [],
+  );
+  const unused = parts.reduce((sum, part) => sum + part.unused, 0);
+  const disk = d.queries.find((q) => q.id === "disk");
 
   const byProject = new Map<string, Container[]>();
   for (const x of d.containerList)
@@ -433,33 +448,19 @@ function DockerSection({
 
   return (
     <Section theme={theme} title={`Docker ${d.version}`}>
-      <StackedBar
-        theme={theme}
-        parts={[
-          { label: "Images", value: d.images.sizeBytes, color: c.accent, detail: bytes(d.images.sizeBytes) },
-          {
-            label: "Volumes",
-            value: d.volumes.sizeBytes,
-            color: c.statusWarning,
-            detail: bytes(d.volumes.sizeBytes),
-          },
-          {
-            label: "Build cache",
-            value: d.buildCache.sizeBytes,
-            color: c.foregroundMuted,
-            detail: bytes(d.buildCache.sizeBytes),
-          },
-          {
-            label: "Containers",
-            value: d.containers.sizeBytes,
-            color: c.statusDanger,
-            detail: bytes(d.containers.sizeBytes),
-          },
-        ]}
-      />
-      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-        {bytes(unused)} of this is not used by any container.
-      </Text>
+      {d.images ? (
+        <>
+          <StackedBar theme={theme} parts={parts} />
+          <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+            {bytes(unused)} of this is not used by any container.
+          </Text>
+        </>
+      ) : (
+        <Text style={{ color: c.foregroundMuted }}>
+          {disk?.error ? "No disk usage from Docker yet." : "Asking Docker for disk usage…"}
+        </Text>
+      )}
+      <ContainerSizes theme={theme} hostId={hostId} q={d.queries.find((q) => q.id === "sizes")} />
 
       <SubTitle theme={theme}>Free up space</SubTitle>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -539,7 +540,87 @@ function DockerSection({
           </List>
         </>
       ) : null}
+      <Queries theme={theme} queries={d.queries} />
     </Section>
+  );
+}
+
+/**
+ * Container sizes on request: on storage drivers without a cheap diff size, such as btrfs, Docker
+ * reads every container's writable layer for them, which can keep it busy for minutes.
+ */
+function ContainerSizes({ theme, hostId, q }: { theme: PluginTheme; hostId: string; q?: DockerQuery }) {
+  const calculate = useRpc(containerSizesRpc);
+  const runAction = useRunAction(hostId);
+  const [asking, setAsking] = useState(false);
+  const c = theme.colors;
+  if (!q) return null;
+  const busy = asking || q.running;
+  const known = q.ageMs !== null;
+  const text = busy
+    ? "Calculating container sizes…"
+    : q.error
+      ? `Couldn't calculate container sizes: ${q.error}`
+      : known
+        ? `Container sizes from ${span(q.ageMs ?? 0)} ago, which took Docker ${seconds(q.durationMs ?? 0)}.`
+        : "Container sizes are left out: on some storage drivers they keep Docker busy for a while.";
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      {busy ? <ActivityIndicator size="small" color={c.foregroundMuted} /> : null}
+      <Text
+        style={{
+          color: q.error && !busy ? c.statusDanger : c.foregroundMuted,
+          fontSize: 12,
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: 220,
+        }}
+      >
+        {text}
+      </Text>
+      {!busy && q.nextInMs === 0 ? (
+        <Button
+          theme={theme}
+          icon="HardDrive"
+          label={known ? "Recalculate" : "Calculate container sizes"}
+          onPress={async () => {
+            setAsking(true);
+            await runAction(() => calculate({}));
+            setAsking(false);
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** "Disk usage" to "disk usage" within a sentence; "CPU and memory" stays. */
+const lower = (label: string) =>
+  /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+
+/** What the screen has the host ask Docker and how often, so a busy dockerd can be traced back to it. */
+function Queries({ theme, queries }: { theme: PluginTheme; queries: DockerQuery[] }) {
+  const c = theme.colors;
+  const summary = queries
+    .filter((q) => q.everyMs !== null || q.durationMs !== null)
+    .map((q) => {
+      const every = q.everyMs === null ? "on request" : `every ${span(q.everyMs)}`;
+      const took = q.running ? "running now" : q.durationMs === null ? null : `took ${seconds(q.durationMs)}`;
+      return `${lower(q.label)} ${every}${took ? ` (${took})` : ""}`;
+    });
+  return (
+    <View style={{ gap: 2, marginTop: 6 }}>
+      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+        While this screen is open, the host asks Docker for {summary.join(", ")}.
+      </Text>
+      {queries
+        .filter((q) => q.error && q.id !== "sizes")
+        .map((q) => (
+          <Text key={q.id} style={{ color: c.statusDanger, fontSize: 12 }}>
+            {q.label} failed: {q.error?.replace(/\.$/, "")}. Trying again in {span(q.nextInMs)}.
+          </Text>
+        ))}
+    </View>
   );
 }
 
@@ -659,7 +740,7 @@ function ContainerRow({
         {x.service ?? x.name}
       </Text>
       <Text style={{ color: c.foregroundMuted, fontSize: 12 }} numberOfLines={1}>
-        {up ? containerUsage(x) : x.status}
+        {up ? containerUsage(x) : [x.status, written(x)].filter(Boolean).join(" · ")}
       </Text>
       <IconButton theme={theme} icon="Ellipsis" label={`${x.name} actions`} onPress={menu} />
     </Row>

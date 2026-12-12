@@ -33,6 +33,8 @@ const container = z.object({
   service: z.string().nullable(),
   cpuPct: z.number().nullable(),
   memBytes: bytes.nullable(),
+  // the writable layer; null until container sizes were calculated
+  sizeBytes: bytes.nullable(),
 });
 
 const project = z.object({
@@ -46,21 +48,40 @@ const project = z.object({
 // `docker system df`: reclaimable = not used by any container
 const usage = z.object({ sizeBytes: bytes, reclaimableBytes: bytes });
 
+// One of the plugin's cached Docker queries, so a busy dockerd can be traced back to it. Times are
+// relative: the host's clock and the app's may differ.
+const query = z.object({
+  id: z.enum(["containers", "stats", "disk", "sizes"]),
+  label: z.string(),
+  // since the last successful load ended; null before the first
+  ageMs: z.number().nullable(),
+  durationMs: z.number().nullable(),
+  // the wait between loads, stretched when Docker is slow; null for sizes, which load on request
+  everyMs: z.number().nullable(),
+  running: z.boolean(),
+  error: z.string().nullable(),
+  // until the next load may start; for sizes, until asking again calculates them anew
+  nextInMs: z.number(),
+});
+
 const docker = z.discriminatedUnion("available", [
   z.object({ available: z.literal(false), reason: z.string() }),
   z.object({
     available: z.literal(true),
     version: z.string(),
-    images: usage,
-    containers: usage,
-    volumes: usage,
-    buildCache: usage,
+    // null until disk usage loaded; it's refreshed every 10 minutes
+    images: usage.nullable(),
+    // only after "Calculate container sizes", or from the CLI's full `system df` on old daemons
+    containers: usage.nullable(),
+    volumes: usage.nullable(),
+    buildCache: usage.nullable(),
     // untagged images; no size, since `docker images` counts shared layers once per image
     danglingImages: z.number().int(),
     // unnamed volumes no container uses
     anonymousVolumes: z.number().int(),
     containerList: z.array(container),
     projects: z.array(project),
+    queries: z.array(query),
   }),
 ]);
 
@@ -95,6 +116,7 @@ export type App = z.infer<typeof app>;
 export type Sample = z.infer<typeof sample>;
 export type Container = z.infer<typeof container>;
 export type DockerProject = z.infer<typeof project>;
+export type DockerQuery = z.infer<typeof query>;
 
 /** CPU and memory only, from the background sampler: cheap enough for the sidebar to poll. */
 export const summaryRpc = defineRpc({
@@ -128,6 +150,14 @@ export const dockerActionRpc = defineRpc({
     z.object({ kind: z.literal("project"), action: z.enum(["stop", "remove"]), project: ref }),
     z.object({ kind: z.literal("prune"), target: z.enum(pruneTargets) }),
   ]),
+  output: z.object({ message: z.string() }),
+});
+
+// Sizing every container's writable layer can keep Docker busy for minutes on some storage
+// drivers (btrfs), so it happens only when asked for, at most every 10 minutes.
+export const containerSizesRpc = defineRpc({
+  name: "resources.docker.sizes",
+  input: z.object({}),
   output: z.object({ message: z.string() }),
 });
 
