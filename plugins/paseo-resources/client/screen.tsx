@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import {
   containerSizesRpc,
@@ -29,6 +29,7 @@ import {
   queryKey,
   useConfirm,
   useRunAction,
+  useVisible,
   type Confirmation,
 } from "./ui";
 
@@ -37,11 +38,18 @@ type Ask = (confirmation: Confirmation) => void;
 
 export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
   const snapshot = useRpc(snapshotRpc);
+  const visible = useVisible();
   const query = useQuery({
     queryKey: queryKey(host.id, "snapshot"),
     queryFn: () => snapshot({}),
-    refetchInterval: 5_000,
+    // only while someone can be looking: each poll can have the host ask Docker
+    refetchInterval: visible ? 5_000 : false,
   });
+  const { refetch, dataUpdatedAt } = query;
+  // back in front: catch up at once rather than on the next tick
+  useEffect(() => {
+    if (visible && Date.now() - dataUpdatedAt > 5_000) void refetch({ cancelRefetch: false });
+  }, [visible, dataUpdatedAt, refetch]);
   const { ask, dialog } = useConfirm(theme, host.id);
   const c = theme.colors;
   const s = query.data;
@@ -82,6 +90,7 @@ export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
           {s.host.hostname} · {s.host.platform} {s.host.arch} · up {duration(s.host.uptimeSec)} · updated{" "}
           {new Date(s.takenAt).toLocaleTimeString()}
           {query.isFetching ? " …" : ""}
+          {visible ? "" : " · paused in the background"}
         </Text>
         {query.error ? <Text style={{ color: c.statusDanger }}>Refresh failed</Text> : null}
       </View>

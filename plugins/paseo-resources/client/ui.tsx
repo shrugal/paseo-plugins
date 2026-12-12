@@ -2,7 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, AppState, Pressable, Text, View, type AppStateStatus } from "react-native";
+import { onWindowFocus, windowFocused } from "./web";
 
 type Colors = PluginTheme["colors"];
 
@@ -287,6 +288,27 @@ export function StackedBar({
  * an unscoped key would show one host's numbers on another.
  */
 export const queryKey = (hostId: string, ...rest: string[]) => ["resources", hostId, ...rest];
+
+const foreground = (state: AppStateStatus | null) => state !== "background" && state !== "inactive";
+
+/**
+ * True while someone can be looking: the app is in the foreground and, on desktop and web, its
+ * window has focus. Polling only then keeps a phone left on the screen, or a window behind
+ * others, from keeping the host busy.
+ */
+export function useVisible(): boolean {
+  const [active, setActive] = useState(() => foreground(AppState.currentState));
+  const [focused, setFocused] = useState(windowFocused);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => setActive(foreground(state)));
+    const stopFocus = onWindowFocus(() => setFocused(windowFocused()));
+    return () => {
+      subscription.remove();
+      stopFocus();
+    };
+  }, []);
+  return active && focused;
+}
 
 /** Runs an action, reports its result or error in a toast and refreshes that host's data. Resolves to success. */
 export function useRunAction(hostId: string) {

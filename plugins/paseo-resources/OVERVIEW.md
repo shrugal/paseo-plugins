@@ -28,9 +28,9 @@ exists, such as a deleted worktree.
 Works on macOS and Linux hosts. Docker features need the Docker CLI on the host. Install the plugin
 on every host you want to watch and switch between them with the screen's host picker.
 
-While the screen is open, the host asks Docker for its containers every 10 seconds, their CPU and
-memory every 15 and disk use every 10 minutes, and the screen lists these queries with how long
-each took. A query that's slow is asked
+The screen refreshes every 5 seconds while it's in front and its window has focus. The host asks
+Docker for its containers every 10 seconds, their CPU and memory every 15 and disk use every 10
+minutes, and the screen lists these queries with how long each took. A query that's slow is asked
 less often, and one that fails waits longer before each retry.
 
 The plugin reads `ps`, `top`, `df`, `mount`, `/proc`, `memory_pressure`, `sysctl`, the `docker`
