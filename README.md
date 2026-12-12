@@ -18,6 +18,7 @@ paseo plugin add git:shrugal/paseo-plugins:plugins/<name>
 | [`plugins/paseo-quick-chat`](plugins/paseo-quick-chat)       | Chats without a project, with a host dropdown; copy of 5h0ov's plugin  |
 | [`plugins/paseo-lsp`](plugins/paseo-lsp)                     | Language servers in Paseo's own editor; copy of emosenkis's LSP plugin |
 | [`plugins/paseo-file-search`](plugins/paseo-file-search)     | Searches file contents from the Explorer with Ctrl/Cmd+Shift+F         |
+| [`plugins/paseo-resources`](plugins/paseo-resources)         | CPU, memory, disk and Docker use per host; copy of ZedObaia's plugin   |
 
 Use `--ref <branch|tag|commit>` to pick a version for the first install.
 
@@ -48,6 +49,11 @@ The LSP plugin is `plugins/lsp` from [emosenkis/paseo-plugins](https://github.co
 Mosenkis (version 0.2.0, MIT), based on [Covered-Health/paseo-plugins](https://github.com/Covered-Health/paseo-plugins)
 by Protego Health, imported with git subtree. Its folder keeps the original license notice;
 [its UPSTREAM.md](plugins/paseo-lsp/UPSTREAM.md) lists the changes and how to merge upstream changes.
+
+The Resources plugin is `plugins/resources` from [ZedObaia/paseo-plugins](https://github.com/ZedObaia/paseo-plugins)
+by Zeyad Obaia (version 0.1.0, MIT), imported with git subtree, with changes that keep it from pinning Docker's
+daemon. Its folder keeps the original license notice;
+[its UPSTREAM.md](plugins/paseo-resources/UPSTREAM.md) lists the changes and how to merge upstream changes.
 
 ## License
 
