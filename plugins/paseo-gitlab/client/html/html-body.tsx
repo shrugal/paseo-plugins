@@ -1,36 +1,15 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
-import React, { useEffect, useRef } from "react";
+import { openExternalUrl } from "@getpaseo/plugin/client";
+import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
+import React, { useEffect, useMemo, useRef } from "react";
 import { Platform, Text } from "react-native";
 import { imageRpc } from "../../shared/contract";
-import { htmlToText, sanitizeHtml } from "./sanitize";
+import { useRpc } from "../account";
+import { frameDocument, needsFrame, readFrameMessage } from "./frame-document";
+import { MARKDOWN_CSS } from "./markdown-css";
+import { htmlToText, safeUrl, sanitizeHtml } from "./sanitize";
 
 const STYLE_ID = "paseo-gitlab-markdown";
-
-const CSS = `
-.pgl-md { color: var(--pgl-fg); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.pgl-md > :first-child { margin-top: 0; }
-.pgl-md > :last-child { margin-bottom: 0; }
-.pgl-md p, .pgl-md ul, .pgl-md ol, .pgl-md pre, .pgl-md blockquote, .pgl-md table, .pgl-md details { margin: 0 0 8px; }
-.pgl-md h1, .pgl-md h2, .pgl-md h3, .pgl-md h4, .pgl-md h5, .pgl-md h6 { margin: 12px 0 6px; font-weight: 600; line-height: 1.3; }
-.pgl-md h1 { font-size: 17px; } .pgl-md h2 { font-size: 15px; } .pgl-md h3 { font-size: 14px; } .pgl-md h4, .pgl-md h5, .pgl-md h6 { font-size: 13px; }
-.pgl-md ul, .pgl-md ol { padding-left: 20px; }
-.pgl-md li { margin: 2px 0; }
-.pgl-md li > input[type="checkbox"] { margin: 0 6px 0 -18px; vertical-align: middle; }
-.pgl-md a { color: var(--pgl-link); text-decoration: none; cursor: pointer; }
-.pgl-md a:hover { text-decoration: underline; }
-.pgl-md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--pgl-code); border-radius: 4px; padding: 1px 4px; }
-.pgl-md pre { background: var(--pgl-code); border-radius: 6px; padding: 8px 10px; overflow-x: auto; }
-.pgl-md pre code { background: none; padding: 0; white-space: pre; }
-.pgl-md blockquote { border-left: 3px solid var(--pgl-border); padding-left: 10px; color: var(--pgl-muted); }
-.pgl-md table { border-collapse: collapse; display: block; overflow-x: auto; }
-.pgl-md th, .pgl-md td { border: 1px solid var(--pgl-border); padding: 4px 8px; }
-.pgl-md th { font-weight: 600; }
-.pgl-md hr { border: 0; border-top: 1px solid var(--pgl-border); margin: 12px 0; }
-.pgl-md img { max-width: 100%; height: auto; border-radius: 4px; }
-.pgl-md summary { cursor: pointer; }
-.pgl-md .pgl-image-link { display: inline-block; padding: 2px 8px; border: 1px dashed var(--pgl-border); border-radius: 4px; }
-`;
 
 function ensureStyles(): void {
   if (document.getElementById(STYLE_ID)) {
@@ -38,9 +17,11 @@ function ensureStyles(): void {
   }
   const style = document.createElement("style");
   style.id = STYLE_ID;
-  style.textContent = CSS;
+  style.textContent = MARKDOWN_CSS;
   document.head.appendChild(style);
 }
+
+const FRAME_HEIGHT = { min: 20, max: 6000 };
 
 const imageCache = new Map<string, Promise<string | null>>();
 
@@ -53,7 +34,62 @@ function replaceWithLink(image: HTMLImageElement, url: string): void {
   image.replaceWith(link);
 }
 
-export function HtmlBody({ html, host, theme }: { html: string; host: string; theme: PluginTheme }) {
+interface HtmlBodyProps {
+  html: string;
+  host: string;
+  theme: PluginTheme;
+}
+
+type FetchImage = (input: { src: string }) => Promise<{ dataUrl: string | null }>;
+
+function cachedImage(url: string, fetchImage: FetchImage): Promise<string | null> {
+  let pending = imageCache.get(url);
+  if (!pending) {
+    pending = fetchImage({ src: url })
+      .then((result) => result.dataUrl)
+      .catch((err: unknown) => {
+        console.error(`[paseo-gitlab] Could not load the image ${url}:`, err);
+        imageCache.delete(url);
+        return null;
+      });
+    imageCache.set(url, pending);
+  }
+  return pending;
+}
+
+function NativeHtmlBody({ html, host, theme }: HtmlBodyProps) {
+  const frame = useRef<HtmlFrameHandle>(null);
+  const fetchImage = useRpc(imageRpc);
+  const document = useMemo(
+    () => (needsFrame(html) ? frameDocument(html, host, theme) : null),
+    [html, host, theme],
+  );
+  if (document === null) {
+    return (
+      <Text style={{ color: theme.colors.foreground, fontSize: 13, lineHeight: 19 }}>{htmlToText(html)}</Text>
+    );
+  }
+  const onMessage = (value: unknown) => {
+    const message = readFrameMessage(value);
+    if (message?.type === "open") {
+      const url = /^mailto:/i.test(message.url) ? message.url : safeUrl(message.url, host);
+      if (url) {
+        void openExternalUrl(url);
+      }
+    } else if (message?.type === "image") {
+      void cachedImage(message.url, fetchImage).then((dataUrl) =>
+        frame.current?.postMessage({ type: "image", url: message.url, dataUrl }),
+      );
+    }
+  };
+  return <HtmlFrame ref={frame} html={document} autoHeight={FRAME_HEIGHT} onMessage={onMessage} />;
+}
+
+export function HtmlBody(props: HtmlBodyProps) {
+  return Platform.OS === "web" ? <WebHtmlBody {...props} /> : <NativeHtmlBody {...props} />;
+}
+
+function WebHtmlBody({ html, host, theme }: HtmlBodyProps) {
   const container = useRef<HTMLDivElement | null>(null);
   const fetchImage = useRpc(imageRpc);
   const fetchImageRef = useRef(fetchImage);
@@ -61,25 +97,13 @@ export function HtmlBody({ html, host, theme }: { html: string; host: string; th
 
   useEffect(() => {
     const element = container.current;
-    if (Platform.OS !== "web" || !element) {
+    if (!element) {
       return;
     }
     ensureStyles();
     let cancelled = false;
     const loadImage = (url: string, image: HTMLImageElement) => {
-      let pending = imageCache.get(url);
-      if (!pending) {
-        pending = fetchImageRef
-          .current({ src: url })
-          .then((result) => result.dataUrl)
-          .catch((err: unknown) => {
-            console.error(`[paseo-gitlab] Could not load the image ${url}:`, err);
-            imageCache.delete(url);
-            return null;
-          });
-        imageCache.set(url, pending);
-      }
-      void pending.then((dataUrl) => {
+      void cachedImage(url, fetchImageRef.current).then((dataUrl) => {
         if (cancelled) {
           return;
         }
@@ -95,12 +119,6 @@ export function HtmlBody({ html, host, theme }: { html: string; host: string; th
       cancelled = true;
     };
   }, [html, host]);
-
-  if (Platform.OS !== "web") {
-    return (
-      <Text style={{ color: theme.colors.foreground, fontSize: 13, lineHeight: 19 }}>{htmlToText(html)}</Text>
-    );
-  }
 
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
     const link = (event.target as HTMLElement).closest("a[data-external]");

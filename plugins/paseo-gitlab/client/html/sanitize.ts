@@ -1,4 +1,4 @@
-const DROPPED = new Set([
+export const DROPPED = new Set([
   "script",
   "style",
   "iframe",
@@ -21,7 +21,7 @@ const DROPPED = new Set([
   "canvas",
 ]);
 
-const KEPT = new Set([
+export const KEPT = new Set([
   "p",
   "br",
   "hr",
@@ -84,7 +84,7 @@ export function safeUrl(raw: string | null, host: string): string | null {
   }
 }
 
-function positiveInt(raw: string | null): string | null {
+export function positiveInt(raw: string | null): string | null {
   return raw && /^\d{1,5}$/.test(raw) ? raw : null;
 }
 
