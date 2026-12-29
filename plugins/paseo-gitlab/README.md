@@ -35,7 +35,6 @@ systems) or through the `glab` CLI's existing login, so it never needs a browser
 - [Several GitLab accounts](#several-gitlab-accounts)
 - [Security](#security)
 - [How it is built](#how-it-is-built)
-- [CLI & MCP Server](#cli--mcp-server)
 - [Development](#development)
 
 ---
@@ -52,7 +51,7 @@ To work on it, clone [paseo-plugins](https://github.com/shrugal/paseo-plugins), 
 repository root, and `paseo plugin add ./plugins/paseo-gitlab`. `paseo plugin reload gitlab` picks up
 local changes without restarting Paseo.
 
-Requires Paseo `>= 0.9.0` (see `paseo-plugin.json`).
+Requires Paseo `>= 0.23.0` (see `paseo-plugin.json`).
 
 ## Connect a GitLab
 
@@ -247,9 +246,11 @@ in the panel header, the **+** menu of the workspace tabs, or Cmd+K **GitLab iss
 
 ## Issues and merge requests in tabs
 
-The tab icon in the header of an issue or MR (in the panel or the board drawer) opens it in the
-**GitLab item** panel of the main area. Every item opened this way gets a tab there, kept across
-reloads; pipelines and job logs open inside the tab, and an MR's changes open in the MR diff panel.
+The tab icon in the header of an issue or MR (in the panel or the board drawer) opens it in a
+workspace tab of its own, next to your agents and files. Opening the same item again goes to its tab,
+and the tabs are kept across reloads. Paseo keeps a tab's title only while the tab is loaded, so one in
+the background can read "GitLab issue" or "Merge request" until you open it. Pipelines and job logs open
+inside the tab, and an MR's changes open in the MR diff panel.
 
 ## Pipelines and jobs
 
@@ -278,10 +279,31 @@ branch.
 Anywhere an issue, MR or failed job appears, **Send to an agent** hands it to an
 agent in the workspace — an existing one, or a new one started with the same
 provider, model and permission mode as your most recent agent. The agent gets the
-link, the description, every unresolved thread and the log of each failed job.
+link, the description, every unresolved thread and the log of each failed job, and
+its tab opens.
 
 The plugin also registers a **`@GitLab` attachment source**: type `!123`, `#45`, a
 GitLab URL or a few words after `@GitLab` in any composer to attach an issue or MR.
+
+### GitLab tools for agents
+
+Agents that work in a checkout of a connected GitLab get tools for it, with nothing to set up. They use
+the login of that GitLab, and references without a project mean the project of the checkout.
+
+| Tool                    | Does                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| `gitlab_get_item`       | Reads an issue or MR with its description, people, labels and comments           |
+| `gitlab_search_items`   | Searches a project's issues or MRs by text, state, people and labels             |
+| `gitlab_list_todos`     | Lists your pending to-dos                                                        |
+| `gitlab_get_pipeline`   | Reads a pipeline's stages and jobs, by default the checked-out branch's last one |
+| `gitlab_get_job_log`    | Reads the end of a job's log                                                     |
+| `gitlab_api`            | Reads any REST API endpoint; with changes allowed, calls it with any method      |
+| `gitlab_add_comment`    | Comments on an issue or MR, or replies in a thread (only with changes allowed)   |
+| `gitlab_mark_todo_done` | Marks a to-do as done (only with changes allowed)                                |
+
+**Settings → GitLab → Features** has two switches: **GitLab tools for agents** (on by default) and **Let
+agents change GitLab** (off by default). Turning one off applies at once; turning one on applies to an
+agent the next time its session opens. Agents need a provider that supports Paseo's tools.
 
 ## Several GitLab accounts
 
@@ -299,11 +321,12 @@ separately, so two workspaces on two GitLabs never mix.
   written through stdin, never through argv. Elsewhere there is no keychain
   integration yet: it is a plain-text file with mode `0600` in
   `$XDG_STATE_HOME/paseo-gitlab/` (default `~/.local/state/paseo-gitlab/`).
-- Only **https** hosts are accepted, in the UI, the CLI and the MCP server — the
-  token travels in every request.
-- The token is only ever sent to the connected host. The CLI's `api` command and the
-  MCP tool `gitlab_api_call` reject URLs on other hosts, and redirects are followed
-  only within that host.
+- Only **https** hosts are accepted — the token travels in every request.
+- The token is only ever sent to the connected host, and agents never see it: their
+  tools run on the daemon and accept only REST API paths on the checkout's GitLab.
+- Agents can only read GitLab unless you allow changes. Whatever they read was written by
+  other GitLab users and may try to instruct them; with changes allowed, `gitlab_api`
+  can do everything your login can, including deleting.
 - For a host signed in with glab, the plugin stores no credentials and only hands
   glab API paths on that host. It never passes request data as glab flags; upload
   form values that glab would read as a local file (`@path`) are refused.
@@ -325,87 +348,17 @@ server/              auth, keychain, GitLab REST + GraphQL, diff parsing,
                      mappers to the contract shapes, and the demo backend
 client/              React Native UI: the panels, the diff, the review flow,
                      per-account query caches
-index.server.ts      registers every RPC handler
+index.server.ts      registers every RPC handler and gives agents their GitLab tools
 index.client.tsx     registers the panels, header button, settings and commands
 ```
+
+The explorer UI can be turned off under **Settings → GitLab → Features**.
 
 GitLab is read over **GraphQL** (for rendered HTML and to stay under the complexity
 limit, list queries are split and run in parallel) and written over a mix of
 GraphQL mutations and **REST** (diffs, drafts, suggestions, pipelines, repository
 tree, branches, uploads). Every RPC output is validated against its Zod schema, so
 a malformed response fails loudly instead of reaching the UI.
-
-## CLI & MCP Server
-
-The explorer UI can be turned off under **Settings → Plugins → GitLab → Features**.
-
-Besides the UI, the package ships a standalone CLI (`gitlab`) and a stdio Model Context Protocol (MCP) server for AI agents:
-
-```
-bin/gitlab.js                  unified CLI entry point (gitlab mr, issue, todos, pipelines, api, mcp)
-server/router/mcp.js           MCP server exposing GitLab tools to agents
-server/router/gitlab-client.js lightweight REST client reading token from OS keychain
-```
-
-### Commands
-
-```bash
-# Run CLI
-gitlab whoami
-gitlab todos
-gitlab mr 101
-
-# Run MCP server
-gitlab mcp
-```
-
-### Configuration & Environment Variables
-
-The CLI and the MCP server take each setting from an environment variable first, then from
-`~/.config/gitlab-router/config.json`, then from the account connected in **Settings → GitLab**:
-
-| Variable            | Description                         | Default                                                        |
-| ------------------- | ----------------------------------- | -------------------------------------------------------------- |
-| `GITLAB_HOST`       | GitLab instance origin (https only) | The connected account, else `https://gitlab.com`               |
-| `GITLAB_TOKEN`      | Personal Access Token (`api` scope) | The token saved in Settings → GitLab for that host             |
-| `GITLAB_AUTH`       | `token` or `glab`                   | `glab` for a host without a saved token, if glab logins are on |
-| `GITLAB_PROJECT_ID` | Default numeric project ID          | Optional                                                       |
-
-You can also view or set configuration directly via CLI:
-
-```bash
-./bin/gitlab.js config host="https://gitlab.example.com"
-./bin/gitlab.js config defaultProjectId=123
-```
-
-With `GITLAB_AUTH=glab` (or `config auth=glab`) every request goes through `glab api` and no
-token is read. Without it, a token from `GITLAB_TOKEN` or the config file wins, then a token saved
-in Settings, then glab if **Use glab CLI logins** is on. With that option on and no account saved,
-the CLI and the MCP server use glab's default host (`glab config get host`).
-
-`gitlab config` prints the token as `<redacted>`. You can store a token with
-`config token=...`; the file is written with mode `0600`, but prefer connecting in
-Settings → GitLab or `GITLAB_TOKEN`.
-
-The MCP tool `gitlab_api_call` can call any endpoint the token allows, including
-`DELETE`. Only give the MCP server to agents you would trust with the token's `api`
-scope. Issue, merge request and note content is written by other GitLab users and should be
-treated as untrusted input.
-
-### MCP Server Setup
-
-To expose GitLab tools to Claude Desktop, Paseo, Antigravity, or other MCP clients, add this to your MCP configuration:
-
-```json
-{
-  "mcpServers": {
-    "gitlab": {
-      "command": "node",
-      "args": ["/absolute/path/to/paseo-gitlab/bin/gitlab.js", "mcp"]
-    }
-  }
-}
-```
 
 ## Development
 
