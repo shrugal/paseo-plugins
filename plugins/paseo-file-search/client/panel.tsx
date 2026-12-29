@@ -27,10 +27,12 @@ import { takeFocusRequest } from "./focus";
 import { openTarget } from "./jump";
 import {
   countMatches,
+  DEFAULT_CODE_SIZE,
   EXPANDED,
   nextLevel,
   plural,
   resultRows,
+  rowHeight,
   splitPath,
   toggleRow,
   type Expansion,
@@ -123,6 +125,7 @@ export function SearchPanel({
 }: PluginWorkspacePanelProps & { sessions: Sessions }) {
   const colors = theme.colors;
   const compact = layout.compact;
+  const codeSize = theme.fontSize?.code ?? DEFAULT_CODE_SIZE;
   const defaults = useMemo(() => ({ ...initialState, view: lastView() }), []);
   const [state, setState] = useTabState(tab, panelStateSchema, defaults);
   const stateRef = useRef(state);
@@ -137,7 +140,7 @@ export function SearchPanel({
   // The search lives in the workspace's session, so it outlives the tab.
   const session = sessions.get(workspaceId);
   const search = useSyncExternalStore(session.subscribe, session.getState, session.getState);
-  const scheme = colorScheme(colors.surface0);
+  const scheme = colorScheme(theme);
   const markColor = withAlpha(colors.statusWarning, MARK_ALPHA, `rgba(234, 179, 8, ${MARK_ALPHA})`);
   useEffect(() => {
     sessions.scheme = scheme;
@@ -222,14 +225,14 @@ export function SearchPanel({
     let offset = 0;
     for (const row of rows) {
       offsets.push(offset);
-      offset += rowHeight(row, compact);
+      offset += rowHeight(row, compact, codeSize);
     }
     return (_data: ArrayLike<Row> | null | undefined, index: number) => ({
       index,
       offset: offsets[index] ?? offset,
-      length: rows[index] ? rowHeight(rows[index], compact) : 0,
+      length: rows[index] ? rowHeight(rows[index], compact, codeSize) : 0,
     });
-  }, [rows, compact]);
+  }, [rows, compact, codeSize]);
   const total = useMemo(() => countMatches(files), [files]);
   const next = nextLevel(expansion.level, view, files);
   const matchBackground = withAlpha(colors.statusWarning, 0.32, "rgba(234, 179, 8, 0.32)");
@@ -241,6 +244,7 @@ export function SearchPanel({
     () => ({
       colors,
       compact,
+      codeSize,
       store,
       matchBackground,
       currentBackground,
@@ -253,6 +257,7 @@ export function SearchPanel({
     [
       colors,
       compact,
+      codeSize,
       store,
       matchBackground,
       currentBackground,
@@ -626,6 +631,7 @@ function IconButton({
 interface RowContext {
   colors: Colors;
   compact: boolean;
+  codeSize: number;
   store: TokenStore | null;
   matchBackground: string;
   currentBackground: string;
@@ -643,10 +649,6 @@ const TREE_INDENT = 16;
 const TREE_ICON = 16;
 const TREE_GAP = 8;
 const indentOf = (depth: number) => TREE_PADDING + depth * TREE_INDENT;
-
-/** Each row's fixed height, which the list's layout relies on. */
-const rowHeight = (row: Row, compact: boolean) =>
-  row.kind === "match" ? (compact ? 36 : 22) : compact ? 40 : 29;
 
 const rowKey = (row: Row) => row.key;
 
@@ -736,7 +738,7 @@ function TreeRow({
   context: RowContext;
   children(hovered: boolean): ReactNode;
 }) {
-  const { colors, compact } = context;
+  const { colors, compact, codeSize } = context;
   const [hovered, setHovered] = useState(false);
   return (
     <Pressable
@@ -750,7 +752,7 @@ function TreeRow({
         flexDirection: "row",
         alignItems: "center",
         gap: TREE_GAP,
-        height: rowHeight(row, compact),
+        height: rowHeight(row, compact, codeSize),
         paddingLeft: indentOf(row.depth),
         paddingRight: TREE_GAP,
         backgroundColor: hovered ? colors.surface1 : "transparent",
@@ -812,7 +814,7 @@ function FileRow({ row, context }: { row: Extract<Row, { kind: "file" }>; contex
 }
 
 function MatchRow({ row, context }: { row: Extract<Row, { kind: "match" }>; context: RowContext }) {
-  const { colors, compact } = context;
+  const { colors, compact, codeSize } = context;
   const { file, match } = row;
   const [hovered, setHovered] = useState(false);
   const tokens = useFileTokens(context.store, file);
@@ -832,7 +834,7 @@ function MatchRow({ row, context }: { row: Extract<Row, { kind: "match" }>; cont
         flexDirection: "row",
         alignItems: "center",
         gap: TREE_GAP,
-        height: rowHeight(row, compact),
+        height: rowHeight(row, compact, codeSize),
         // The line numbers end where the file's icon does, so the code lines up with its name.
         paddingLeft: indentOf(row.depth - 1) + TREE_PADDING,
         paddingRight: TREE_GAP,
@@ -845,7 +847,7 @@ function MatchRow({ row, context }: { row: Extract<Row, { kind: "match" }>; cont
           minWidth: 28,
           textAlign: "right",
           color: colors.foregroundMuted,
-          fontSize: 11,
+          fontSize: codeSize - 1,
           fontFamily: codeFont,
         }}
       >
@@ -854,7 +856,7 @@ function MatchRow({ row, context }: { row: Extract<Row, { kind: "match" }>; cont
       <Text
         numberOfLines={1}
         style={[
-          { flex: 1, minWidth: 0, color: colors.foreground, fontSize: 12, fontFamily: codeFont },
+          { flex: 1, minWidth: 0, color: colors.foreground, fontSize: codeSize, fontFamily: codeFont },
           preserveSpaces,
         ]}
       >

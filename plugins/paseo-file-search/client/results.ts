@@ -148,3 +148,13 @@ export function splitPath(path: string): [name: string, folder: string] {
 export function plural(count: number, word: string): string {
   return `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 }
+
+/** Paseo's default code font size, for versions before 0.22, which do not pass the chosen one. */
+export const DEFAULT_CODE_SIZE = 12;
+
+/** Each row's fixed height, which the list's layout relies on. Match rows grow with the code font size. */
+export function rowHeight(row: Pick<Row, "kind">, compact: boolean, codeSize: number): number {
+  if (row.kind !== "match") return compact ? 40 : 29;
+  const line = Math.round(codeSize * 1.5);
+  return compact ? Math.max(36, line + 12) : Math.max(22, line + 4);
+}

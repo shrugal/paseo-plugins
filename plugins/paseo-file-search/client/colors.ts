@@ -27,8 +27,18 @@ export function parseColor(color: string): [number, number, number] | null {
   return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;
 }
 
-/** Whether text on `surface` wants the light or the dark syntax colors. */
-export function colorScheme(surface: string): "light" | "dark" {
+/**
+ * Whether the theme wants the light or the dark syntax colors. Paseo before 0.23 does not say which it
+ * is, so there the brightness of its background tells.
+ */
+export function colorScheme(theme: {
+  appearance?: "light" | "dark";
+  colors: { surface0: string };
+}): "light" | "dark" {
+  return theme.appearance ?? surfaceScheme(theme.colors.surface0);
+}
+
+function surfaceScheme(surface: string): "light" | "dark" {
   const rgb = parseColor(surface);
   if (!rgb) return "dark";
   const [red, green, blue] = rgb.map((channel) => {

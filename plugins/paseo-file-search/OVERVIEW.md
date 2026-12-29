@@ -58,7 +58,8 @@ Syntax colors come from `@getpaseo/highlight`, the highlighter of Paseo's diffs 
 daemon parses each file whole, for the results on screen only, so a line inside a comment, a string or
 a PHP block gets the color it has in a diff. Paseo's editor uses another highlighter, so some words have
 a different color there. The colors follow the syntax theme in Settings → Appearance, read from the
-settings Paseo keeps in the web and desktop apps; phones use Paseo's default theme.
+settings Paseo keeps in the web and desktop apps; phones use Paseo's default theme. The code's size
+follows the code font size there, from Paseo 0.22 on.
 
 ## Setup
 

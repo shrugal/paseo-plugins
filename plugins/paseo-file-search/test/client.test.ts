@@ -8,10 +8,12 @@ import { requestFocus, selectedText, takeFocusRequest } from "../client/focus";
 import {
   appendFiles,
   countMatches,
+  DEFAULT_CODE_SIZE,
   EXPANDED,
   nextLevel,
   plural,
   resultRows,
+  rowHeight,
   splitPath,
   toggleRow,
   type Row,
@@ -42,8 +44,10 @@ test("reads colors and picks the syntax scheme from the surface", () => {
   assert.deepEqual(parseColor("#112233cc"), [17, 34, 51]);
   assert.deepEqual(parseColor("rgba(1, 2, 3, 0.5)"), [1, 2, 3]);
   assert.equal(parseColor("var(--x)"), null);
-  assert.equal(colorScheme("#ffffff"), "light");
-  assert.equal(colorScheme("#18181b"), "dark");
+  const theme = (surface0: string, appearance?: "light" | "dark") => ({ appearance, colors: { surface0 } });
+  assert.equal(colorScheme(theme("#ffffff")), "light");
+  assert.equal(colorScheme(theme("#18181b")), "dark");
+  assert.equal(colorScheme(theme("#18181b", "light")), "light", "the theme's own word wins");
   assert.equal(withAlpha("#ff0000", 0.5, "x"), "rgba(255, 0, 0, 0.5)");
   assert.equal(withAlpha("transparent", 0.5, "x"), "x");
 });
@@ -178,6 +182,14 @@ test("opens the tree as far as the expand button's level, then as rows are toggl
     new Set(),
     "a second toggle undoes the first",
   );
+});
+
+test("grows match rows with the code font size", () => {
+  assert.equal(rowHeight({ kind: "match" }, false, DEFAULT_CODE_SIZE), 22);
+  assert.equal(rowHeight({ kind: "match" }, true, DEFAULT_CODE_SIZE), 36);
+  assert.equal(rowHeight({ kind: "match" }, false, 20), 34);
+  assert.equal(rowHeight({ kind: "match" }, false, 9), 22);
+  assert.equal(rowHeight({ kind: "file" }, false, 20), 29);
 });
 
 test("steps the expand button through the levels a view has", () => {
