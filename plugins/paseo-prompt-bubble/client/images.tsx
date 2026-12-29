@@ -1,15 +1,11 @@
-import { useRpc } from "@getpaseo/plugin/client";
+import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Image, Pressable, Text, useWindowDimensions, View } from "react-native";
-import {
-  type PromptBubbleData,
-  type PromptImage,
-  promptImagesRpc,
-  readPromptImageRpc,
-} from "../shared/contract";
+import { type PromptBubbleData, type PromptImage, readPromptImageRpc } from "../shared/contract";
 import type { Theme } from "./bubble";
+import { findPromptImages } from "./prompt-images";
 
 const THUMB_WIDTH = 160;
 const THUMB_HEIGHT = 120;
@@ -18,27 +14,28 @@ const THUMB_HEIGHT = 120;
 const LOOKUP_INTERVAL_MS = 1000;
 const LOOKUP_ATTEMPTS = 10;
 
-const NO_IMAGES: readonly PromptImage[] = [];
-
 /**
- * The images of a prompt. Paseo 0.19.2 leaves them out of what it passes to the plugin, so a prompt
- * that arrives without images is looked up in the agent's timeline on the daemon.
+ * The images of a prompt. On the device that sent them they have no path until it loads the history
+ * again, so their paths are looked up in the stored timeline.
  */
-export function usePromptImages(agentId: string, data: PromptBubbleData): readonly PromptImage[] {
-  const lookupImages = useRpc(promptImagesRpc);
-  const messageId = data.messageId ?? "";
-  const query = useQuery({
-    queryKey: ["prompt-bubble", "prompt-images", agentId, messageId],
-    queryFn: () => lookupImages({ agentId, messageId }),
-    enabled: data.images.length === 0 && messageId !== "",
+export function usePromptImages(
+  agentId: string,
+  hostId: string,
+  { images, messageId, clientMessageId }: PromptBubbleData,
+): readonly PromptImage[] {
+  const paseo = usePaseo();
+  const ids = [messageId, clientMessageId].filter((id) => id !== undefined);
+  const { data } = useQuery({
+    queryKey: ["prompt-bubble", "prompt-images", hostId, agentId, clientMessageId ?? messageId],
+    queryFn: ({ signal }) => findPromptImages(paseo.agents.ref(agentId).timeline.pages({ signal }), ids),
+    enabled: ids.length > 0 && images.some((image) => !image.path),
     staleTime: Infinity,
     gcTime: 10 * 60_000,
     retry: 1,
     refetchInterval: ({ state }) =>
-      state.data?.found === false && state.dataUpdateCount < LOOKUP_ATTEMPTS ? LOOKUP_INTERVAL_MS : false,
+      state.data === null && state.dataUpdateCount < LOOKUP_ATTEMPTS ? LOOKUP_INTERVAL_MS : false,
   });
-  if (data.images.length > 0) return data.images;
-  return query.data?.images ?? NO_IMAGES;
+  return data?.length ? data : images;
 }
 
 /** The images pasted into a prompt, as thumbnails that open full size. */
@@ -59,6 +56,7 @@ function PromptImageThumb({ image, theme }: { image: PromptImage; theme: Theme }
   const query = useQuery({
     queryKey: ["prompt-bubble", "image", image.path],
     queryFn: () => readImage({ path: image.path }),
+    enabled: image.path !== "",
     staleTime: Infinity,
     gcTime: 10 * 60_000,
     retry: false,
@@ -82,7 +80,7 @@ function PromptImageThumb({ image, theme }: { image: PromptImage; theme: Theme }
       >
         <Icon name={query.isError ? "ImageOff" : "Image"} size={18} color={theme.colors.foregroundMuted} />
         <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-          {query.isError ? "Image unavailable" : image.fileName}
+          {query.isError ? "Image unavailable" : image.fileName || "Image"}
         </Text>
       </View>
     );

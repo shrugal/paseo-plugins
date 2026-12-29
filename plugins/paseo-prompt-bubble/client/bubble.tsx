@@ -1,11 +1,16 @@
-import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { type PluginTimelineItemProps, usePaseo } from "@getpaseo/plugin/client";
 import { copyText, Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import type { PromptBubbleData } from "../shared/contract";
-import { type AnnotationSegment, isLongQuote, parsePrompt, splitCodeBlocks } from "./blocks";
+import type { PromptAuthor, PromptBubbleData } from "../shared/contract";
+import { authorName } from "./authors";
+import { type AnnotationSegment, isLongQuote, parsePrompt } from "./blocks";
+import { Collapsible } from "./collapse";
 import { mixColors } from "./colors";
 import { PromptImages, usePromptImages } from "./images";
+import { markPills, mayNameCommand, type PromptCommand } from "./pills";
+import { RewindButton } from "./rewind-button";
 
 type Props = PluginTimelineItemProps<PromptBubbleData>;
 export type Theme = Props["theme"];
@@ -19,22 +24,28 @@ const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
  */
 const BUBBLE_LIFT = 0.08;
 
-/**
- * Lets a run with no break in it, such as a long list of IDs, wrap at any character. Paseo's Markdown
- * sets no word breaking on the web, and the rule is inherited. Native text already breaks such runs.
- */
-const WRAP_ANYWHERE = Platform.OS === "web" ? ({ overflowWrap: "anywhere" } as object) : null;
-
 const CODE_LINE_HEIGHT = 18;
 const CODE_PADDING = 12;
 /** A code block taller than this many lines scrolls inside the bubble. */
 const CODE_MAX_LINES = 20;
 
+const NO_COMMANDS: readonly PromptCommand[] = [];
+
 /** A prompt, right-aligned like Paseo's own bubble, with Markdown, images and annotation quotes. */
-export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props) {
-  const { text } = item.data;
-  const images = usePromptImages(agentId, item.data);
-  const segments = useMemo(() => parsePrompt(text), [text]);
+export function PromptBubble({ agentId, item, theme, layout, timestamp, host }: Props) {
+  const { text, messageId, clientMessageId, author } = item.data;
+  const images = usePromptImages(agentId, host.id, item.data);
+  const commands = useCommands(agentId, host.id, text);
+  const name = useAuthorName(host.id, author);
+  const segments = useMemo(
+    () =>
+      parsePrompt(text).map((segment, index) =>
+        segment.type === "markdown"
+          ? { ...segment, text: markPills(segment.text, commands, index === 0) }
+          : { ...segment, feedback: markPills(segment.feedback, commands, false) },
+      ),
+    [text, commands],
+  );
   const toast = useToast();
 
   const copy = () => {
@@ -47,34 +58,59 @@ export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props)
   return (
     <View style={{ flexDirection: "row", justifyContent: "flex-end", marginVertical: 8 }}>
       <View style={{ alignItems: "flex-end", maxWidth: layout.compact ? "92%" : "80%", gap: 4 }}>
+        {name ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%" }}>
+            <Icon name="User" size={13} color={theme.colors.foregroundMuted} />
+            <Text
+              numberOfLines={1}
+              style={{ color: theme.colors.foregroundMuted, fontSize: 13, flexShrink: 1 }}
+            >
+              {name}
+            </Text>
+          </View>
+        ) : null}
         <View
-          style={[
-            {
-              backgroundColor: mixColors(theme.colors.surface2, theme.colors.foreground, BUBBLE_LIFT),
-              borderRadius: 18,
-              borderTopRightRadius: 4,
-              paddingHorizontal: 16,
-              paddingVertical: 12,
-              gap: 10,
-              minWidth: 0,
-              // A line with no break in it would otherwise widen the bubble past its column.
-              maxWidth: "100%",
-              flexShrink: 1,
-            },
-            WRAP_ANYWHERE,
-          ]}
+          style={{
+            backgroundColor: mixColors(theme.colors.surface2, theme.colors.foreground, BUBBLE_LIFT),
+            borderRadius: 18,
+            borderTopRightRadius: 4,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+            gap: 10,
+            minWidth: 0,
+            // A line with no break in it would otherwise widen the bubble past its column.
+            maxWidth: "100%",
+            flexShrink: 1,
+          }}
         >
           {images.length > 0 ? <PromptImages images={images} theme={theme} /> : null}
-          {segments.map((segment, index) =>
-            segment.type === "markdown" ? (
-              <RichText key={index} text={segment.text} theme={theme} />
-            ) : (
-              <AnnotationQuote key={index} segment={segment} theme={theme} compact={layout.compact} />
-            ),
-          )}
+          {segments.length > 0 ? (
+            <Collapsible
+              id={`${host.id}/${agentId}/${clientMessageId ?? messageId ?? timestamp.getTime()}`}
+              text={text}
+              theme={theme}
+            >
+              {segments.map((segment, index) =>
+                segment.type === "markdown" ? (
+                  <Markdown key={index}>{segment.text}</Markdown>
+                ) : (
+                  <AnnotationQuote key={index} segment={segment} theme={theme} compact={layout.compact} />
+                ),
+              )}
+            </Collapsible>
+          ) : null}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{formatTime(timestamp)}</Text>
+          {messageId ? (
+            <RewindButton
+              agentId={agentId}
+              hostId={host.id}
+              messageId={messageId}
+              text={text}
+              theme={theme}
+            />
+          ) : null}
           {text.trim() ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Copy prompt" hitSlop={8} onPress={copy}>
               <Icon name="Copy" size={13} color={theme.colors.foregroundMuted} />
@@ -86,20 +122,36 @@ export function PromptBubble({ agentId, item, theme, layout, timestamp }: Props)
   );
 }
 
-/** Markdown with its fenced code blocks drawn here, on the same background as code in annotation quotes. */
-function RichText({ text, theme }: { text: string; theme: Theme }) {
-  const parts = useMemo(() => splitCodeBlocks(text), [text]);
-  return (
-    <>
-      {parts.map((part, index) =>
-        part.type === "markdown" ? (
-          <Markdown key={index}>{part.text}</Markdown>
-        ) : (
-          <CodeBlock key={index} code={part.code} theme={theme} />
-        ),
-      )}
-    </>
-  );
+/** The commands and skills the agent knows, asked for only when the prompt could name one. */
+function useCommands(agentId: string, hostId: string, text: string): readonly PromptCommand[] {
+  const paseo = usePaseo();
+  const { data } = useQuery({
+    queryKey: ["prompt-bubble", "commands", hostId, agentId],
+    queryFn: async () => {
+      const { commands, error } = await paseo.agents.ref(agentId).commands();
+      if (error) throw new Error(error);
+      return commands;
+    },
+    enabled: mayNameCommand(text),
+    staleTime: 5 * 60_000,
+    gcTime: 10 * 60_000,
+    retry: false,
+  });
+  return data ?? NO_COMMANDS;
+}
+
+/** The author's name on a host several people use. */
+function useAuthorName(hostId: string, author: PromptAuthor | undefined): string | null {
+  const paseo = usePaseo();
+  const { data } = useQuery({
+    queryKey: ["prompt-bubble", "accounts", hostId],
+    queryFn: async () => (await paseo.access.accounts.list()).accounts,
+    enabled: author !== undefined,
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
+    retry: 1,
+  });
+  return authorName(author, data);
 }
 
 /** Code without wrapping: long lines scroll sideways, and more than `CODE_MAX_LINES` lines scroll down. */
@@ -195,7 +247,7 @@ function AnnotationQuote({
           </Text>
         ) : null}
       </View>
-      {segment.feedback ? <RichText text={segment.feedback} theme={theme} /> : null}
+      {segment.feedback ? <Markdown>{segment.feedback}</Markdown> : null}
     </View>
   );
 }

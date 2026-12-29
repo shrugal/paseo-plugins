@@ -33,18 +33,18 @@ test("claims a prompt with text and images", () => {
   });
 });
 
-test("claims a text prompt without images and keeps its id for the image lookup", () => {
+test("claims a text prompt without images and keeps its ids", () => {
   assert.deepEqual(
     toPromptBubble({ type: "user_message", text: "hi", messageId: "m1", clientMessageId: "c1" })?.items[0]
       ?.data,
-    { text: "hi", images: [], messageId: "m1" },
+    { text: "hi", images: [], messageId: "m1", clientMessageId: "c1" },
   );
   assert.deepEqual(
     toPromptBubble({ type: "user_message", text: "hi", clientMessageId: "c1" })?.items[0]?.data,
     {
       text: "hi",
       images: [],
-      messageId: "c1",
+      clientMessageId: "c1",
     },
   );
   assert.deepEqual(toPromptBubble({ type: "user_message", text: "hi" })?.items[0]?.data, {
@@ -76,9 +76,39 @@ test("ignores unknown fields that are empty", () => {
   assert.equal(toPromptBubble(item)?.items.length, 1);
 });
 
-test("leaves a prompt with an image it cannot load to Paseo", () => {
-  const noPath = { ...image, path: "" };
-  assert.equal(toPromptBubble({ type: "user_message", text: "hi", images: [noPath] }), undefined);
+test("leaves a prompt with an upload that is not an image to Paseo", () => {
   const notImage = { ...image, mimeType: "application/pdf" };
   assert.equal(toPromptBubble({ type: "user_message", text: "hi", images: [notImage] }), undefined);
+});
+
+test("claims a prompt whose image has no path yet", () => {
+  const noPath = { ...image, path: "" };
+  const data = toPromptBubble({ type: "user_message", text: "hi", images: [noPath] })?.items[0]?.data;
+  assert.deepEqual(data, {
+    text: "hi",
+    images: [{ id: "upload_1", fileName: "shot.png", mimeType: "image/png", path: "" }],
+  });
+});
+
+test("claims a prompt with an author and keeps who it is", () => {
+  const author = { accountId: "owner", label: "Owner", avatarRevision: null };
+  assert.deepEqual(toPromptBubble({ type: "user_message", text: "hi", author })?.items[0]?.data, {
+    text: "hi",
+    images: [],
+    author: { accountId: "owner", label: "Owner" },
+  });
+});
+
+test("shows a dictated prompt without the wrapper Paseo adds", () => {
+  const spoken =
+    "<spoken-input>\nhello there\n</spoken-input>\n<instruction>This message was spoken by the user. Respond using the speak tool only.</instruction>";
+  assert.deepEqual(toPromptBubble({ type: "user_message", text: spoken })?.items[0]?.data, {
+    text: "hello there",
+    images: [],
+  });
+  const quoted = "What does <spoken-input>x</spoken-input> do?";
+  assert.deepEqual(toPromptBubble({ type: "user_message", text: quoted })?.items[0]?.data, {
+    text: quoted,
+    images: [],
+  });
 });
