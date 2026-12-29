@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isInside } from "../shared/paths";
+import { isInside, startedInside } from "../shared/paths";
 import { deletedFolder, runningProjectWarnings } from "./archive";
 
 test("paths: a folder contains itself and what's below it, not its namesakes", () => {
@@ -11,6 +11,14 @@ test("paths: a folder contains itself and what's below it, not its namesakes", (
   assert.equal(isInside("/", "/w/app"), true);
   assert.equal(isInside("/w/App", "/w/app"), false);
   assert.equal(isInside("C:\\w\\app", "c:/w/App/docker"), true);
+});
+
+test("paths: a project is matched by the path Docker recorded and by the real one", () => {
+  const linked = { workingDir: "/home/me/app/docker", realDir: "/volume1/homes/me/app/docker" };
+  assert.equal(startedInside("/volume1/homes/me/app", linked), true);
+  assert.equal(startedInside("/home/me/app", linked), true);
+  assert.equal(startedInside("/volume1/homes/me/app-2", linked), false);
+  assert.equal(startedInside("/", { workingDir: null, realDir: null }), false);
 });
 
 test("archive: only a worktree Paseo made and nobody else has open is deleted", () => {

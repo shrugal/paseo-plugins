@@ -22,7 +22,7 @@ import {
   type PruneTarget,
   type Snapshot,
 } from "../shared/contracts";
-import { isInside } from "../shared/paths";
+import { startedInside } from "../shared/paths";
 import { bytes, count, duration, memory, pct, ratio, seconds, span } from "./format";
 import {
   Button,
@@ -683,17 +683,17 @@ function Queries({ theme, queries }: { theme: PluginTheme; queries: DockerQuery[
 function ProjectWorkspace({
   theme,
   hostId,
-  dir,
+  project,
   open,
 }: {
   theme: PluginTheme;
   hostId: string;
-  dir: string;
+  project: DockerProject;
   open(ref: WorkspaceRef): void;
 }) {
   const [ref] = useWorkspaces({
     hosts: [hostId],
-    where: (w) => !w.background && !w.archivingAt && isInside(w.directory, dir),
+    where: (w) => !w.background && !w.archivingAt && startedInside(w.directory, project),
     orderBy: (a, b) =>
       b.directory.length - a.directory.length || (b.lastPromptAt ?? "").localeCompare(a.lastPromptAt ?? ""),
   });
@@ -798,7 +798,7 @@ function ProjectRow({
             {p.stale ? <Text style={{ color: c.statusDanger }}> stale</Text> : null}
           </Text>
           {openWorkspace && p.workingDir && !p.stale ? (
-            <ProjectWorkspace theme={theme} hostId={hostId} dir={p.workingDir} open={openWorkspace} />
+            <ProjectWorkspace theme={theme} hostId={hostId} project={p} open={openWorkspace} />
           ) : null}
         </View>
         <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>

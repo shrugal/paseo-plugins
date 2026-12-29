@@ -10,3 +10,11 @@ export function isInside(folder: string, path: string): boolean {
   const target = normal(path);
   return target === root || target.startsWith(`${root}/`);
 }
+
+/** Whether a Compose project was started from `folder`, by the path Docker recorded or its real one. */
+export function startedInside(
+  folder: string,
+  { workingDir, realDir }: { workingDir: string | null; realDir: string | null },
+): boolean {
+  return [workingDir, realDir].some((dir) => dir !== null && isInside(folder, dir));
+}
