@@ -13,7 +13,8 @@ within a second or two. An uninstall follows after a minute, so you can still ta
   plugin itself, so open settings screens update.
 
 Plugins installed from a local folder are not synced, since the folder only exists on one host.
-Plugin sync's own settings always stay on each host.
+Plugin sync's own settings always stay on each host. If it syncs itself too, it takes on new versions but never
+uninstalls itself: when another host uninstalls it or installs it from a different source, it stays as it is here.
 
 ## How it works
 

@@ -1,8 +1,9 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { PLUGIN_ID } from "../shared/contract";
 import { cleanMessage } from "../shared/errors";
 import type { DaemonClientLike } from "./daemon";
-import { isObject, parseKey, REMOVED, type Entry, type JsonValue, type Scope } from "./entries";
+import { isObject, isRemoved, parseKey, REMOVED, type Entry, type JsonValue, type Scope } from "./entries";
 import { planPlugin, type PluginAction } from "./plan";
 import { WaitingError, type KeepSettings, type LocalPort, type LocalView } from "./ports";
 import { pluginSnapshot, settingsSnapshot } from "./snapshot";
@@ -40,6 +41,7 @@ export class DaemonLocal implements LocalPort {
 
   /** Paseo installs nothing over an existing plugin and deletes the settings of a removed one. */
   async reinstall(pluginId: string, value: JsonValue, keep: KeepSettings): Promise<void> {
+    if (pluginId === PLUGIN_ID) throw new Error("Plugin sync cannot reinstall itself");
     const plugin = (await this.client.listPlugins()).find((candidate) => candidate.id === pluginId);
     if (!plugin) throw new Error(`${pluginId} is not installed`);
     const settings = await settingsSnapshot(this.settingsDirectory, [pluginId]);
@@ -67,6 +69,14 @@ export class DaemonLocal implements LocalPort {
     if (!parsed) return;
     if (parsed.type === "plugin") {
       const actions = planPlugin(parsed.pluginId, view.values.get(entry.key) ?? REMOVED, entry.value);
+      // Removing Plugin sync ends this process, so nothing would install it again.
+      if (parsed.pluginId === PLUGIN_ID && actions.some((action) => action.type === "remove")) {
+        throw new WaitingError(
+          isRemoved(entry.value)
+            ? "another host uninstalled it. Plugin sync never uninstalls itself"
+            : "another host installed it from a different source. Install it from there by hand to follow",
+        );
+      }
       for (const action of actions) await this.run(action);
       if (actions.some((action) => action.type === "install" || action.type === "update")) {
         await this.migrateSettings(parsed.pluginId);

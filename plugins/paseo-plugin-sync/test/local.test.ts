@@ -133,6 +133,32 @@ test("a removal removes the plugin", async () => {
   assert.deepEqual(calls, [["remove", "demo"]]);
 });
 
+test("Plugin sync updates itself but never removes itself", async () => {
+  const { client, calls } = fakeClient();
+  const local = new DaemonLocal(client, directory, sourcesFile());
+  const key = "plugin/plugin-sync";
+  const view: LocalView = { ...(await local.snapshot()), values: new Map([[key, gitPlugin("r1")]]) };
+  const elsewhere = {
+    source: { kind: "npm", packageName: "paseo-plugin-sync", pluginPath: "." },
+    revision: "1.0.0",
+    enabled: true,
+  };
+  for (const value of [REMOVED, elsewhere]) {
+    await assert.rejects(local.apply(entry(key, value), view, everything), WaitingError);
+  }
+  await assert.rejects(
+    local.reinstall("plugin-sync", gitPlugin("r2"), () => true),
+    /cannot reinstall itself/,
+  );
+  assert.equal(calls.length, 0);
+
+  await local.apply(entry(key, gitPlugin("r2")), view, everything);
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ["preview", "apply"],
+  );
+});
+
 test("settings are saved through the plugin against its current revision", async () => {
   const { client, calls } = fakeClient();
   const local = new DaemonLocal(client, directory, sourcesFile());
