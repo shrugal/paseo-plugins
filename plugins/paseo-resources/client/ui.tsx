@@ -1,4 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { useActionScope } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
@@ -292,11 +293,13 @@ export const queryKey = (hostId: string, ...rest: string[]) => ["resources", hos
 const foreground = (state: AppStateStatus | null) => state !== "background" && state !== "inactive";
 
 /**
- * True while someone can be looking: the app is in the foreground and, on desktop and web, its
- * window has focus. Polling only then keeps a phone left on the screen, or a window behind
- * others, from keeping the host busy.
+ * True while someone can be looking: this screen is the one in front, the app is in the foreground
+ * and, on desktop and web, its window has focus. Polling only then keeps a phone left on the
+ * screen, a window behind others, or a page opened over this one from keeping the host busy.
  */
 export function useVisible(): boolean {
+  // Paseo keeps the screen mounted under a page opened from it; its action scopes go inactive then
+  const inFront = useActionScope("front") !== null;
   const [active, setActive] = useState(() => foreground(AppState.currentState));
   const [focused, setFocused] = useState(windowFocused);
   useEffect(() => {
@@ -307,7 +310,7 @@ export function useVisible(): boolean {
       stopFocus();
     };
   }, []);
-  return active && focused;
+  return inFront && active && focused;
 }
 
 /** Runs an action, reports its result or error in a toast and refreshes that host's data. Resolves to success. */
