@@ -22,12 +22,13 @@ import {
 } from "../shared/contract";
 import { allSettingsRule, syncSettings, type SyncConfig } from "../shared/settings";
 import { HostsSection } from "./hosts";
+import { RemovalRows, SourceRows } from "./sources";
 import { capitalize, clock, errorText, makeStyles, toggle, type Styles } from "./styles";
 
 const PLUGINS_INFO =
   "A plugin's switch covers only this host. Off, this host neither sends its changes to the plugin nor " +
   "applies changes from other hosts, but it still passes them on. The switch itself installs or removes " +
-  "nothing. To remove a plugin only here, turn it off first, then uninstall it. Turned back on, the plugin " +
+  "nothing. After an uninstall you have a minute to keep the plugin on the other hosts. Turned back on, the plugin " +
   "takes the version the other hosts sync. If no other host syncs it, this host's version is sent instead. " +
   "Turn off All settings under a plugin to sync only the plugin, so its settings, including ones it saves " +
   "later, stay as they are on this host.";
@@ -162,11 +163,22 @@ function PluginRows({
   update: (patch: Partial<SyncConfig>) => void;
 }) {
   const name = plugin.name ?? plugin.id;
+  if (plugin.removalAt !== null) {
+    return (
+      <RemovalRows
+        plugin={plugin}
+        removalAt={plugin.removalAt}
+        saving={saving}
+        onKeepElsewhere={() => update({ excludePlugins: toggle(config.excludePlugins, plugin.id, true) })}
+      />
+    );
+  }
   if (plugin.mode === "local") {
     return (
-      <SettingsRow label={name} hint="Installed from a local folder, so it stays on this host.">
-        {null}
-      </SettingsRow>
+      <>
+        <SettingsRow label={name} hint="Runs from a local folder, so it is not synced on this host." />
+        <SourceRows plugin={plugin} />
+      </>
     );
   }
   const self = plugin.id === PLUGIN_ID;
@@ -183,6 +195,7 @@ function PluginRows({
         disabled={saving}
         onValueChange={setSynced}
       />
+      <SourceRows plugin={plugin} />
       {synced && !self ? (
         <SettingsRows plugin={plugin} config={config} saving={saving} update={update} />
       ) : null}

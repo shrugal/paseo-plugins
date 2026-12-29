@@ -6,8 +6,8 @@ import { DEMO, DEMO_SETTINGS, gitPlugin, registryPlugin, settings, snapshot } fr
 
 const everything = new Scope({ plugins: [], settings: [] });
 
-function replica(host: string, now = () => 1000): Replica {
-  return new Replica(emptyState(host), now);
+function replica(host: string, now = () => 1000, removalDelayMs = 0): Replica {
+  return new Replica(emptyState(host), now, removalDelayMs);
 }
 
 test("what a host has when sync starts gets the genesis stamp", () => {
@@ -76,6 +76,59 @@ test("removing a plugin publishes a removal that other hosts apply", () => {
   assert.equal(b.pending(snapshot({ [DEMO]: gitPlugin("r1") }), everything).length, 1);
   assert.deepEqual(b.scan(snapshot({}), everything), []);
   assert.deepEqual(b.pending(snapshot({}), everything), []);
+});
+
+test("an uninstall waits before it is sent, also across a restart, and is not undone meanwhile", () => {
+  let time = 3000;
+  const a = replica("a", () => time, 60_000);
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  assert.deepEqual(a.scan(snapshot({}), everything), []);
+  assert.deepEqual([...a.waitingRemovals()], [[DEMO, 63_000]]);
+  assert.deepEqual(a.pending(snapshot({}), everything), []);
+  time = 62_000;
+  const restarted = new Replica(JSON.parse(JSON.stringify(a.state())), () => time, 60_000);
+  assert.deepEqual(restarted.scan(snapshot({}), everything), []);
+  time = 63_000;
+  assert.deepEqual(
+    restarted.scan(snapshot({}), everything).map((entry) => entry.value),
+    [REMOVED],
+  );
+  assert.equal(restarted.waitingRemovals().size, 0);
+});
+
+test("a plugin installed again while its uninstall waits is never sent as removed", () => {
+  const uninstalled = () => {
+    const a = replica("a", () => 3000, 60_000);
+    a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+    a.scan(snapshot({}), everything);
+    return a;
+  };
+  const folder = uninstalled();
+  assert.deepEqual(folder.scan(snapshot({}), new Scope({ plugins: [], settings: [] }, ["demo"])), []);
+  assert.equal(folder.waitingRemovals().size, 0);
+  assert.deepEqual(folder.entry(DEMO)?.value, gitPlugin("r1"));
+
+  const same = uninstalled();
+  assert.deepEqual(same.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything), []);
+  assert.equal(same.waitingRemovals().size, 0);
+
+  const other = uninstalled();
+  assert.deepEqual(
+    other.scan(snapshot({ [DEMO]: registryPlugin("1.0.0") }), everything).map((entry) => entry.value),
+    [registryPlugin("1.0.0")],
+  );
+});
+
+test("a newer version from another host wins over an uninstall that still waits", () => {
+  const a = replica("a", () => 3000, 60_000);
+  a.scan(snapshot({ [DEMO]: gitPlugin("r1") }), everything);
+  a.scan(snapshot({}), everything);
+  a.receive([{ key: DEMO, stamp: { time: 4000, counter: 0, host: "b" }, value: gitPlugin("r2") }]);
+  assert.deepEqual(a.scan(snapshot({}), everything), []);
+  assert.deepEqual(
+    a.pending(snapshot({}), everything).map((entry) => entry.value),
+    [gitPlugin("r2")],
+  );
 });
 
 test("a plugin another host added is installed here, not published as removed", () => {

@@ -18,6 +18,18 @@ export async function loadState(file: string, host: string): Promise<ReplicaStat
   return emptyState(host);
 }
 
+/** Replaces the file in one step, readable only by its owner. */
+export async function writeJson(file: string, value: unknown): Promise<void> {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
 export class StateFile implements StatePort {
   private readonly file: string;
   private latest: ReplicaState | null = null;
@@ -49,18 +61,7 @@ export class StateFile implements StatePort {
     const state = this.latest;
     this.latest = null;
     if (!state) return this.writing;
-    this.writing = this.writing
-      .catch(() => undefined)
-      .then(async () => {
-        await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
-        const temporary = `${this.file}.${randomUUID()}.tmp`;
-        try {
-          await writeFile(temporary, JSON.stringify(state), { mode: 0o600 });
-          await rename(temporary, this.file);
-        } finally {
-          await rm(temporary, { force: true });
-        }
-      });
+    this.writing = this.writing.catch(() => undefined).then(() => writeJson(this.file, state));
     return this.writing;
   }
 }

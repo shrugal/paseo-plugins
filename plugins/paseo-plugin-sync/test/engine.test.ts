@@ -7,6 +7,7 @@ import { isObject, isRemoved, parseKey, type Entry, type JsonValue, type Scope }
 import {
   WaitingError,
   type HostInfo,
+  type KeepSettings,
   type LocalPort,
   type LocalView,
   type PeerConnection,
@@ -20,6 +21,9 @@ class FakeLocal implements LocalPort {
   readonly localOnly: string[] = [];
   readonly attempts: string[] = [];
   storeDown = false;
+  /** Fails the next install after the old source was removed, as a download that breaks off does. */
+  failInstall = false;
+  private readonly previous = new Map<string, JsonValue>();
   private readonly listeners = new Set<() => void>();
 
   async snapshot(): Promise<LocalView> {
@@ -32,7 +36,39 @@ class FakeLocal implements LocalPort {
       installed: [...installed, ...this.localOnly],
       localOnly: [...this.localOnly],
       names: new Map(),
+      sources: new Map(
+        this.localOnly.map((id) => [
+          id,
+          { label: `/src/${id}`, folder: `/src/${id}`, hasPrevious: this.previous.has(id) },
+        ]),
+      ),
     };
+  }
+
+  async useFolder(pluginId: string): Promise<void> {
+    const value = this.values.get(`plugin/${pluginId}`);
+    if (value) this.previous.set(pluginId, value);
+    this.values.delete(`plugin/${pluginId}`);
+    this.localOnly.push(pluginId);
+    this.changed();
+  }
+
+  async usePrevious(pluginId: string): Promise<boolean> {
+    const value = this.previous.get(pluginId);
+    if (!value) return false;
+    this.localOnly.splice(this.localOnly.indexOf(pluginId), 1);
+    this.values.set(`plugin/${pluginId}`, value);
+    this.changed();
+    return true;
+  }
+
+  async reinstall(pluginId: string, value: JsonValue, keep: KeepSettings): Promise<void> {
+    this.localOnly.splice(this.localOnly.indexOf(pluginId), 1);
+    for (const [key, stored] of [...this.values]) {
+      if (key.startsWith(`settings/${pluginId}/`) && !keep(key, stored)) this.values.delete(key);
+    }
+    this.values.set(`plugin/${pluginId}`, value);
+    this.changed();
   }
 
   async apply(entry: Entry, view: LocalView, scope: Scope): Promise<void> {
@@ -54,6 +90,11 @@ class FakeLocal implements LocalPort {
         for (const key of [...this.values.keys()]) {
           if (key === entry.key || key.startsWith(`settings/${parsed.pluginId}/`)) this.values.delete(key);
         }
+      } else if (this.failInstall) {
+        this.failInstall = false;
+        this.values.delete(entry.key);
+        this.changed();
+        throw new Error("fetch failed");
       } else {
         this.values.set(entry.key, entry.value);
       }
@@ -226,9 +267,9 @@ afterEach(async () => {
   await Promise.all(running.splice(0).map((engine) => engine.stop()));
 });
 
-function host(network: Network, serverId: string, config: Partial<SyncConfig> = {}) {
+function host(network: Network, serverId: string, config: Partial<SyncConfig> = {}, removalDelayMs = 0) {
   const local = new FakeLocal();
-  const replica = new Replica(emptyState(serverId));
+  const replica = new Replica(emptyState(serverId), Date.now, removalDelayMs);
   const engine = new SyncEngine({
     self: { serverId, label: serverId },
     replica,
@@ -678,4 +719,129 @@ test("a link the other host ended is closed, not left open", async () => {
   connection.endFromPeer();
   await eventually(() => assert.equal(linkTo(a.engine, "b")?.status, "offline"));
   await eventually(() => assert.equal(network.open.size, 0));
+});
+
+test("a plugin switched to a local folder stays on the other host, and switching back sends nothing", async () => {
+  const network = new Network();
+  const a = host(network, "a", {}, 0);
+  const b = host(network, "b");
+  network.link("a", "b");
+  a.local.set(DEMO, gitPlugin("r1"));
+  a.local.set(DEMO_SETTINGS, settings({ theme: "dark" }));
+  a.engine.start();
+  b.engine.start();
+  await eventually(() => assert.deepEqual(b.local.values.get(DEMO_SETTINGS), settings({ theme: "dark" })));
+  const stamp = b.replica.entry(DEMO)?.stamp;
+
+  await a.engine.useFolder("demo", "/src/demo");
+  await settled(a.engine, b.engine);
+  const switched = a.engine.status().plugins.find((plugin) => plugin.id === "demo");
+  assert.equal(switched?.mode, "local");
+  assert.equal(switched?.source, "/src/demo");
+  assert.equal(switched?.restore, "synced");
+  assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r1"));
+
+  b.local.set(DEMO, gitPlugin("r2"));
+  await eventually(() => assert.deepEqual(a.replica.entry(DEMO)?.value, gitPlugin("r2")));
+  await settled(a.engine, b.engine);
+  assert.equal(a.local.values.has(DEMO), false);
+
+  await a.engine.leaveFolder("demo");
+  await eventually(() => assert.deepEqual(a.local.values.get(DEMO), gitPlugin("r2")));
+  assert.equal(a.replica.entry(DEMO)?.stamp.host, "b");
+  assert.notDeepEqual(a.replica.entry(DEMO)?.stamp, stamp);
+});
+
+test("a plugin first installed from a folder can be replaced with the version the other host syncs", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  network.link("a", "b");
+  a.local.localOnly.push("demo");
+  a.local.set(DEMO_SETTINGS, settings({ theme: "local" }, 2));
+  b.local.set(DEMO, gitPlugin("r1"));
+  b.local.set(DEMO_SETTINGS, settings({ theme: "dark" }));
+  a.engine.start();
+  b.engine.start();
+  await online(a.engine, "b");
+  await eventually(() => assert.ok(a.replica.entry(DEMO_SETTINGS)));
+  assert.equal(a.engine.status().plugins[0]?.restore, "synced");
+  await a.engine.leaveFolder("demo");
+  await eventually(() => assert.deepEqual(a.local.values.get(DEMO_SETTINGS), settings({ theme: "dark" })));
+  assert.deepEqual(a.local.values.get(DEMO), gitPlugin("r1"));
+  assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r1"));
+});
+
+test("a folder plugin no other host syncs has nothing to go back to", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  a.local.localOnly.push("demo");
+  a.engine.start();
+  await a.engine.sync();
+  assert.equal(a.engine.status().plugins[0]?.restore, null);
+  await assert.rejects(a.engine.leaveFolder("demo"), /no other version/);
+});
+
+async function uninstalledOnA(delayMs: number) {
+  const network = new Network();
+  const a = host(network, "a", {}, delayMs);
+  const b = host(network, "b");
+  network.link("a", "b");
+  a.local.set(DEMO, gitPlugin("r1"));
+  a.engine.start();
+  b.engine.start();
+  await eventually(() => assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r1")));
+  await settled(a.engine, b.engine);
+  a.local.set(DEMO, null);
+  await a.engine.sync();
+  const removalAt = () => a.engine.status().plugins.find((plugin) => plugin.id === "demo")?.removalAt ?? null;
+  return { a, b, removalAt };
+}
+
+test("an uninstall reaches the other host by itself once its delay is over", async () => {
+  const { b, removalAt } = await uninstalledOnA(150);
+  assert.ok(removalAt());
+  assert.ok(b.local.values.has(DEMO));
+  await eventually(() => assert.equal(b.local.values.has(DEMO), false));
+  assert.equal(removalAt(), null);
+});
+
+test("a waiting uninstall can be sent at once or taken back", async () => {
+  const sent = await uninstalledOnA(60_000);
+  await sent.a.engine.resolveRemoval("demo", "send");
+  await eventually(() => assert.equal(sent.b.local.values.has(DEMO), false));
+
+  const undone = await uninstalledOnA(60_000);
+  await undone.a.engine.resolveRemoval("demo", "undo");
+  await eventually(() => assert.deepEqual(undone.a.local.values.get(DEMO), gitPlugin("r1")));
+  assert.equal(undone.removalAt(), null);
+  assert.ok(undone.b.local.values.has(DEMO));
+  await assert.rejects(undone.a.engine.resolveRemoval("demo", "send"), /no longer waiting/);
+});
+
+test("turning a plugin off while its uninstall waits removes it only here", async () => {
+  const { a, b, removalAt } = await uninstalledOnA(150);
+  a.engine.configure({ ...DEFAULT_CONFIG, excludePlugins: ["demo"] });
+  await eventually(() => assert.equal(removalAt(), null));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await settled(a.engine, b.engine);
+  assert.equal(a.local.values.has(DEMO), false);
+  assert.ok(b.local.values.has(DEMO));
+});
+
+test("an install that fails after the old source was removed is retried, not sent as an uninstall", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  network.link("a", "b");
+  a.local.set(DEMO, gitPlugin("r1"));
+  a.engine.start();
+  b.engine.start();
+  await eventually(() => assert.deepEqual(b.local.values.get(DEMO), gitPlugin("r1")));
+  await settled(a.engine, b.engine);
+  b.local.failInstall = true;
+  a.local.set(DEMO, registryPlugin("1.0.0"));
+  await eventually(() => assert.deepEqual(b.local.values.get(DEMO), registryPlugin("1.0.0")));
+  assert.equal(b.local.failInstall, false);
+  assert.deepEqual(a.local.values.get(DEMO), registryPlugin("1.0.0"));
 });

@@ -6,11 +6,14 @@ import {
   hostAddRpc,
   hostRemoveRpc,
   hostUpdateRpc,
+  leaveFolderRpc,
   pairingLinkRpc,
   publishRpc,
   pushRpc,
+  removalRpc,
   statusSubscription,
   syncNowRpc,
+  useFolderRpc,
 } from "./shared/contract";
 import { syncSettings } from "./shared/settings";
 import type { Entry } from "./server/entries";
@@ -34,6 +37,18 @@ export default function contribute(server: PluginServerContext): PluginCleanup {
   server.handle(publishRpc, async () => ({ published: await runtime.publishAll() }));
   server.handle(syncNowRpc, async () => {
     await runtime.syncNow();
+    return { ok: true as const };
+  });
+  server.handle(useFolderRpc, async ({ pluginId, folder }) => {
+    await runtime.useFolder(pluginId, folder);
+    return { ok: true as const };
+  });
+  server.handle(leaveFolderRpc, async ({ pluginId }) => {
+    await runtime.leaveFolder(pluginId);
+    return { ok: true as const };
+  });
+  server.handle(removalRpc, async ({ pluginId, action }) => {
+    await runtime.resolveRemoval(pluginId, action);
     return { ok: true as const };
   });
   server.handle(hostAddRpc, async (input) => ({

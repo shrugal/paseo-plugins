@@ -1,20 +1,24 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { cleanMessage } from "../shared/errors";
 import type { DaemonClientLike } from "./daemon";
 import { isObject, parseKey, REMOVED, type Entry, type JsonValue, type Scope } from "./entries";
 import { planPlugin, type PluginAction } from "./plan";
-import { WaitingError, type LocalPort, type LocalView } from "./ports";
+import { WaitingError, type KeepSettings, type LocalPort, type LocalView } from "./ports";
 import { pluginSnapshot, settingsSnapshot } from "./snapshot";
+import { PluginSources, writeSettingsFiles } from "./sources";
 
 const EVENTS = ["status.plugin_catalog_changed", "status.plugin_settings_changed"];
 
 export class DaemonLocal implements LocalPort {
   private readonly client: DaemonClientLike;
   private readonly settingsDirectory: string;
+  private readonly sources: PluginSources;
 
-  constructor(client: DaemonClientLike, settingsDirectory: string) {
+  constructor(client: DaemonClientLike, settingsDirectory: string, sourcesFile: string) {
     this.client = client;
     this.settingsDirectory = settingsDirectory;
+    this.sources = new PluginSources(client, settingsDirectory, sourcesFile);
   }
 
   async snapshot(): Promise<LocalView> {
@@ -23,7 +27,39 @@ export class DaemonLocal implements LocalPort {
     for (const [key, value] of await settingsSnapshot(this.settingsDirectory, installed))
       values.set(key, value);
     const names = new Map(plugins.map((plugin) => [plugin.id, plugin.name ?? plugin.id]));
-    return { values, installed, localOnly, names };
+    return { values, installed, localOnly, names, sources: await this.sources.describe(plugins) };
+  }
+
+  useFolder(pluginId: string, folder: string): Promise<void> {
+    return this.sources.useFolder(pluginId, folder);
+  }
+
+  usePrevious(pluginId: string): Promise<boolean> {
+    return this.sources.usePrevious(pluginId);
+  }
+
+  /** Paseo installs nothing over an existing plugin and deletes the settings of a removed one. */
+  async reinstall(pluginId: string, value: JsonValue, keep: KeepSettings): Promise<void> {
+    const plugin = (await this.client.listPlugins()).find((candidate) => candidate.id === pluginId);
+    if (!plugin) throw new Error(`${pluginId} is not installed`);
+    const settings = await settingsSnapshot(this.settingsDirectory, [pluginId]);
+    const kept = new Map([...settings].filter(([key, stored]) => keep(key, stored)));
+    await this.client.removePlugin(pluginId);
+    try {
+      await writeSettingsFiles(this.settingsDirectory, kept);
+      for (const action of planPlugin(pluginId, REMOVED, value)) await this.run(action);
+    } catch (error) {
+      try {
+        await writeSettingsFiles(this.settingsDirectory, settings);
+        await this.client.installPluginSource({ source: plugin.path, id: pluginId });
+        if (!plugin.enabled) await this.client.disablePlugin(pluginId);
+      } catch (rollbackError) {
+        throw new Error(
+          `${cleanMessage(error)}. Going back to ${plugin.path} failed too: ${cleanMessage(rollbackError)}`,
+        );
+      }
+      throw error;
+    }
   }
 
   async apply(entry: Entry, view: LocalView, scope: Scope): Promise<void> {

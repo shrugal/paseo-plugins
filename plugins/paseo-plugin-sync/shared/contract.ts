@@ -65,6 +65,14 @@ export const pluginStatusSchema = z.object({
   name: z.string().nullable(),
   installed: z.boolean(),
   mode: z.enum(["synced", "excluded", "local"]),
+  /** Where it is installed from: a folder, or the store, Git or npm source with its revision. */
+  source: z.string().nullable(),
+  /** The local folder it runs from, or last ran from. */
+  folder: z.string().nullable(),
+  /** What a plugin that runs from a folder can go back to. */
+  restore: z.enum(["synced", "previous"]).nullable(),
+  /** When the other hosts are told that it was uninstalled here. */
+  removalAt: z.number().nullable(),
   allSettingsExcluded: z.boolean(),
   settings: z.array(
     z.object({
@@ -114,6 +122,24 @@ export const publishRpc = defineRpc({
 export const syncNowRpc = defineRpc({
   name: "sync.now",
   input: z.object({}),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const useFolderRpc = defineRpc({
+  name: "plugins.use-folder",
+  input: z.object({ pluginId: z.string().min(1).max(256), folder: z.string().trim().min(1).max(4096) }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const leaveFolderRpc = defineRpc({
+  name: "plugins.leave-folder",
+  input: z.object({ pluginId: z.string().min(1).max(256) }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const removalRpc = defineRpc({
+  name: "plugins.removal",
+  input: z.object({ pluginId: z.string().min(1).max(256), action: z.enum(["send", "undo"]) }),
   output: z.object({ ok: z.literal(true) }),
 });
 

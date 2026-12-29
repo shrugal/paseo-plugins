@@ -8,7 +8,16 @@ import {
   type SyncStatus,
 } from "../shared/contract";
 import { syncSettings, type SyncConfig } from "../shared/settings";
-import { isObject, isRemoved, parseKey, Scope, type Entry, type JsonValue } from "./entries";
+import {
+  isObject,
+  isRemoved,
+  parseKey,
+  pluginKey,
+  REMOVED,
+  Scope,
+  type Entry,
+  type JsonValue,
+} from "./entries";
 import type {
   HostChanges,
   HostInfo,
@@ -86,6 +95,7 @@ export class SyncEngine {
   private queue: Promise<void> = Promise.resolve();
   private pendingCycle: ReturnType<typeof setTimeout> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
+  private removal: ReturnType<typeof setTimeout> | null = null;
   private timers: ReturnType<typeof setInterval>[] = [];
   private stopWatching: (() => void) | null = null;
   private stopWatchingHosts: (() => void) | null = null;
@@ -123,6 +133,7 @@ export class SyncEngine {
     for (const timer of this.timers) clearInterval(timer);
     if (this.pendingCycle) clearTimeout(this.pendingCycle);
     if (this.retry) clearTimeout(this.retry);
+    if (this.removal) clearTimeout(this.removal);
     await this.queue;
     await Promise.all(
       [...this.links.values()].map((link) => link.connection?.close().catch(() => undefined)),
@@ -171,6 +182,44 @@ export class SyncEngine {
       this.emitStatus();
       return published.length;
     });
+  }
+
+  /** Runs an installed plugin from a local folder. That keeps it out of sync, and other hosts keep theirs. */
+  async useFolder(pluginId: string, folder: string): Promise<void> {
+    await this.enqueue(async () => {
+      await this.local.useFolder(pluginId, folder);
+      const view = await this.snapshot();
+      const source = view.sources.get(pluginId)?.label ?? folder;
+      this.note(`${view.names.get(pluginId) ?? pluginId} now runs from ${source}`, "good");
+    }, "Could not switch to the folder");
+    this.schedule(0);
+  }
+
+  /** Goes back from a local folder to the version from before it, or else to the one the other hosts sync. */
+  async leaveFolder(pluginId: string): Promise<void> {
+    await this.enqueue(async () => {
+      const before = await this.snapshot();
+      if (!this.restoreTarget(pluginId, before)) {
+        throw new Error("There is no other version of this plugin to go back to");
+      }
+      if (!(await this.local.usePrevious(pluginId))) await this.reinstall(pluginId);
+      const view = await this.snapshot();
+      const source = view.sources.get(pluginId)?.label ?? "its synced version";
+      this.note(`${view.names.get(pluginId) ?? pluginId} now runs from ${source}`, "good");
+    }, "Could not leave the folder");
+    this.schedule(0);
+  }
+
+  /** Sends an uninstall that is still waiting at once, or takes it back and installs the plugin again. */
+  async resolveRemoval(pluginId: string, action: "send" | "undo"): Promise<void> {
+    await this.enqueue(async () => {
+      const key = pluginKey(pluginId);
+      if (!this.replica.waitingRemovals().has(key)) throw new Error("This uninstall is no longer waiting");
+      if (action === "send") this.replica.confirmRemoval(key);
+      else this.replica.cancelRemoval(key);
+      this.store.save(this.replica.state());
+    });
+    this.schedule(0);
   }
 
   exchange(input: { from: Peer; digest: Digest }): { digest: Digest; entries: Entry[] } {
@@ -292,11 +341,11 @@ export class SyncEngine {
     return this.requireTransport().pairingLink();
   }
 
-  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+  private enqueue<T>(task: () => Promise<T>, failed = "Sync failed"): Promise<T> {
     const run = this.queue.then(task);
     this.queue = run.then(
       () => undefined,
-      (error: unknown) => this.note(`Sync failed: ${message(error)}`, "bad"),
+      (error: unknown) => this.note(`${failed}: ${message(error)}`, "bad"),
     );
     return run;
   }
@@ -317,7 +366,9 @@ export class SyncEngine {
       const scope = this.scope(view);
       const announced = this.replica.announce(scope.rules());
       if (announced) this.broadcast([announced], null);
+      const waiting = new Set(this.replica.waitingRemovals().keys());
       const changed = this.replica.scan(view.values, scope);
+      this.noteRemovals(waiting);
       if (changed.length > 0) {
         this.note(`Sent ${describe(changed, view)}`, "info");
         this.broadcast(changed, null);
@@ -346,6 +397,7 @@ export class SyncEngine {
           applied += 1;
           this.note(`Applied ${describe([entry], view)}`, "good");
         } catch (error) {
+          await this.keepUnfinished(entry, view);
           const failure = this.fail(entry, error);
           if (failure.store) storeDown = failure;
         } finally {
@@ -360,6 +412,7 @@ export class SyncEngine {
       this.armRetry();
       if (applied === 0) break;
     }
+    this.armRemoval();
     this.replica.prune(TOMBSTONE_MS);
     this.store.save(this.replica.state());
     this.emitStatus();
@@ -370,12 +423,70 @@ export class SyncEngine {
     return this.view;
   }
 
-  private scope(view: LocalView): Scope {
+  private noteRemovals(known: ReadonlySet<string>): void {
+    for (const [key, sendAt] of this.replica.waitingRemovals()) {
+      if (known.has(key)) continue;
+      const seconds = Math.max(1, Math.round((sendAt - this.now()) / 1000));
+      this.note(
+        `${parseKey(key)?.pluginId} was uninstalled. The other hosts follow in ${seconds} s.`,
+        "warn",
+      );
+    }
+  }
+
+  private armRemoval(): void {
+    if (this.removal) clearTimeout(this.removal);
+    this.removal = null;
+    const next = Math.min(...this.replica.waitingRemovals().values());
+    if (this.stopped || !Number.isFinite(next)) return;
+    this.removal = setTimeout(
+      () => {
+        this.removal = null;
+        this.schedule(0);
+      },
+      Math.max(0, next - this.now()),
+    );
+  }
+
+  /** A new source replaces the installed plugin. If only the removal worked, that is no uninstall to send on. */
+  private async keepUnfinished(entry: Entry, before: LocalView): Promise<void> {
+    const parsed = parseKey(entry.key);
+    if (parsed?.type !== "plugin" || isRemoved(entry.value)) return;
+    if (!before.installed.includes(parsed.pluginId)) return;
+    const after = await this.local.snapshot().catch(() => null);
+    if (after && !after.installed.includes(parsed.pluginId)) this.replica.applied(entry.key, REMOVED);
+  }
+
+  private async reinstall(pluginId: string): Promise<void> {
+    const synced = this.replica.entry(pluginKey(pluginId));
+    if (!synced || isRemoved(synced.value)) throw new Error("No linked host syncs a version of this plugin");
+    const scope = this.scope(null);
+    await this.local.reinstall(pluginId, synced.value, (key, stored) => {
+      const shared = this.replica.entry(key)?.value;
+      // Settings from another version would keep the shared ones from being saved.
+      return (
+        !scope.includes(key) || !isObject(shared) || !isObject(stored) || shared.version === stored.version
+      );
+    });
+  }
+
+  private restoreTarget(pluginId: string, view: LocalView): PluginStatus["restore"] {
+    if (!view.localOnly.includes(pluginId)) return null;
+    const hasPrevious = view.sources.get(pluginId)?.hasPrevious ?? false;
+    const synced = this.replica.entry(pluginKey(pluginId));
+    if (!synced || !this.scope(null).includes(pluginKey(pluginId))) return hasPrevious ? "previous" : null;
+    if (isRemoved(synced.value)) return null;
+    // Plugin sync cannot uninstall and reinstall itself.
+    return hasPrevious || pluginId !== PLUGIN_ID ? "synced" : null;
+  }
+
+  /** What this host syncs. Without a view, also counts plugins that run from a local folder now. */
+  private scope(view: LocalView | null): Scope {
     const plugins = this.config.syncSelf
       ? this.config.excludePlugins
       : [...this.config.excludePlugins, PLUGIN_ID];
     const settings = [...this.config.excludeSettings, `${PLUGIN_ID}/${syncSettings.id}`];
-    return new Scope({ plugins, settings }, view.localOnly);
+    return new Scope({ plugins, settings }, view?.localOnly);
   }
 
   private receive(entries: Entry[], from: Peer): number {
@@ -635,6 +746,10 @@ export class SyncEngine {
           name: view.names.get(id) ?? null,
           installed,
           mode,
+          source: view.sources.get(id)?.label ?? null,
+          folder: view.sources.get(id)?.folder ?? null,
+          restore: this.restoreTarget(id, view),
+          removalAt: this.config.enabled ? (this.replica.waitingRemovals().get(pluginKey(id)) ?? null) : null,
           allSettingsExcluded: scope.keepsAllSettings(id),
           settings,
           note: this.pluginNote(id, installed, mode),

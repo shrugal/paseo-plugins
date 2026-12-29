@@ -1,8 +1,8 @@
 # Plugin sync
 
 Plugin sync keeps your plugins and their settings the same on every host you link in Paseo. Install,
-update, turn off or remove a plugin on one host, or change its settings, and the other hosts follow
-within a second or two.
+update or turn off a plugin on one host, or change its settings, and the other hosts follow
+within a second or two. An uninstall follows after a minute, so you can still take it back.
 
 ## What it syncs
 
@@ -62,11 +62,37 @@ Paseo is connected and whether Plugin sync runs there, and you can rename a host
 without removing it, or remove it. Removing a host only ends the link: plugins and settings on both hosts
 stay as they are. Inbound hosts show their sync state and are renamed or removed on their side. New hosts are added under **Connect**, below the list.
 
+## Switching a plugin's source
+
+Each installed plugin shows its **Source** under **Plugins**. To work on a plugin, or try a version that is
+not published:
+
+- **Use local folder…** runs the plugin from a folder on this host. Nothing is uninstalled: its settings stay,
+  the downloaded version stays on disk, and the other hosts keep theirs. The folder must hold the same plugin.
+  If its version does not start, the old one comes back. The folder is remembered for the next time, and
+  **Change folder…** moves on to another one, for example another worktree.
+- **Use synced version** leaves the folder and takes the version and settings the other hosts sync. Changes made
+  to synced settings while the plugin ran from the folder are replaced. For a plugin that was first installed
+  from a folder, this uninstalls it and installs the synced version. For a plugin that does not sync here, the
+  button is **Use previous version** and brings back what ran before the folder.
+
+After you change code in the folder, reload the plugin on Paseo's **Plugins** screen or with
+`paseo plugin reload`. While a plugin runs from a folder, Paseo cannot update it.
+
+You can also uninstall a plugin and install it from elsewhere yourself. The other hosts only follow an uninstall
+after a minute, and not at all if the plugin is installed again before that. Paseo does delete its settings on
+this host then. Until the minute is over, the plugin's entry offers:
+
+- **Remove now** tells the other hosts at once.
+- **Keep elsewhere** removes the plugin only here and turns its syncing off on this host.
+- **Reinstall** takes the uninstall back.
+
 ## Choosing what syncs
 
 - Turn a plugin off in the list to keep it out of sync on this host. Its changes are neither sent nor
   applied here, but the host still passes them on between other hosts. The switch itself installs or
-  removes nothing. To remove a plugin from one host only, turn it off there first, then uninstall it.
+  removes nothing. To remove a plugin from one host only, turn it off there first, then uninstall it, or
+  uninstall it and choose **Keep elsewhere**.
   Turned back on, the plugin takes the version the other hosts sync. If no other host syncs it, because
   it is off everywhere, this host's version is sent instead. A plugin that was uninstalled here while
   off is installed again either way.
@@ -93,4 +119,7 @@ stay as they are. Inbound hosts show their sync state and are renamed or removed
 - Settings from a different plugin version wait until both hosts run the same version.
 - A removal is remembered for 90 days. A host that was offline for longer can bring the plugin back.
 - When Plugin sync loses the connection to Paseo on its own host, its settings screen says so until it is back.
-- State lives in `plugin-data/plugin-sync/state.json` in Paseo's home folder.
+- To run a plugin from a folder, Plugin sync changes the plugin's path in Paseo's config, which Paseo does not
+  offer to plugins yet either.
+- State lives in `plugin-data/plugin-sync/state.json` in Paseo's home folder, and the remembered
+  folders with a copy of the settings from before the switch in `sources.json` next to it.

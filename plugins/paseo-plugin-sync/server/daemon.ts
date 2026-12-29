@@ -49,6 +49,13 @@ export interface HostDirectory {
   hosts: HostSummary[];
 }
 
+export type InstalledPlugin = ListedPlugin & { name?: string; path: string };
+
+/** A plugin's entry in Paseo's config. Fields this type does not name are kept when it is written back. */
+export interface PluginConfig {
+  path: string;
+}
+
 export interface DaemonClientLike {
   connect(): Promise<void>;
   close(): Promise<void>;
@@ -56,7 +63,10 @@ export interface DaemonClientLike {
   subscribeConnectionStatus(listener: (state: { status: string; reason?: string }) => void): () => void;
   subscribeRawMessages(handler: (message: RawMessage) => void): () => void;
   observeEvents(events: string[]): OwnedSubscriptionLike;
-  listPlugins(): Promise<(ListedPlugin & { name?: string })[]>;
+  listPlugins(): Promise<InstalledPlugin[]>;
+  getDaemonConfig(): Promise<{ config: { plugins?: Record<string, PluginConfig> } }>;
+  patchDaemonConfig(patch: { plugins: Record<string, PluginConfig> }): Promise<unknown>;
+  reloadPlugin(pluginId: string): Promise<unknown>;
   installPluginSource(input: { source: string; id?: string; ref?: string }): Promise<unknown>;
   previewPluginUpdates(input: { pluginId: string; target?: UpdateSelection }): Promise<UpdatePreview[]>;
   applyPluginUpdates(proposals: unknown[]): Promise<{ id: string; outcome: string; error?: string }[]>;

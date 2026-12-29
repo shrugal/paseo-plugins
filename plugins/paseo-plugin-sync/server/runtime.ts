@@ -96,6 +96,18 @@ export class SyncRuntime {
     return this.ready().syncNow();
   }
 
+  useFolder(pluginId: string, folder: string): Promise<void> {
+    return this.ready().useFolder(pluginId, folder);
+  }
+
+  leaveFolder(pluginId: string): Promise<void> {
+    return this.ready().leaveFolder(pluginId);
+  }
+
+  resolveRemoval(pluginId: string, action: "send" | "undo"): Promise<void> {
+    return this.ready().resolveRemoval(pluginId, action);
+  }
+
   addHost(input: { connection: string; label?: string }): Promise<string> {
     return this.ready().addHost(input);
   }
@@ -152,7 +164,7 @@ export class SyncRuntime {
     const engine = new SyncEngine({
       self: this.self,
       replica: new Replica(await loadState(stateFile, this.self.serverId)),
-      local: new DaemonLocal(client, join(home, "plugin-settings")),
+      local: new DaemonLocal(client, join(home, "plugin-settings"), join(this.dataDir, "sources.json")),
       transport,
       store: new StateFile(stateFile),
       config: this.config,

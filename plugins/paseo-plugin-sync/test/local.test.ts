@@ -20,6 +20,8 @@ before(async () => {
   );
 });
 
+const sourcesFile = () => join(directory, "sources.json");
+
 after(() => rm(directory, { recursive: true, force: true }));
 
 const everything = new Scope({ plugins: [], settings: [] });
@@ -96,7 +98,7 @@ async function view(local: DaemonLocal): Promise<LocalView> {
 
 test("the snapshot holds the plugin, its saved settings and its display name", async () => {
   const { client } = fakeClient();
-  const snapshot = await view(new DaemonLocal(client, directory));
+  const snapshot = await view(new DaemonLocal(client, directory, sourcesFile()));
   assert.deepEqual(snapshot.values.get(DEMO), gitPlugin("r1"));
   assert.deepEqual(snapshot.values.get(DEMO_SETTINGS), settings({ theme: "dark" }));
   assert.equal(snapshot.names.get("demo"), "Demo");
@@ -104,7 +106,7 @@ test("the snapshot holds the plugin, its saved settings and its display name", a
 
 test("a new revision is reviewed and applied at exactly that revision, then settings are re-read", async () => {
   const { client, calls } = fakeClient();
-  const local = new DaemonLocal(client, directory);
+  const local = new DaemonLocal(client, directory, sourcesFile());
   await local.apply(entry(DEMO, gitPlugin("r2")), await view(local), everything);
   assert.deepEqual(calls.slice(0, 2), [
     ["preview", { pluginId: "demo", target: { kind: "git", ref: "r2" } }],
@@ -117,7 +119,7 @@ test("a failed update is reported", async () => {
   const { client } = fakeClient({
     applyPluginUpdates: async () => [{ id: "demo", outcome: "error", error: "network down" }],
   });
-  const local = new DaemonLocal(client, directory);
+  const local = new DaemonLocal(client, directory, sourcesFile());
   await assert.rejects(
     local.apply(entry(DEMO, gitPlugin("r2")), await view(local), everything),
     /network down/,
@@ -126,14 +128,14 @@ test("a failed update is reported", async () => {
 
 test("a removal removes the plugin", async () => {
   const { client, calls } = fakeClient();
-  const local = new DaemonLocal(client, directory);
+  const local = new DaemonLocal(client, directory, sourcesFile());
   await local.apply(entry(DEMO, REMOVED), await view(local), everything);
   assert.deepEqual(calls, [["remove", "demo"]]);
 });
 
 test("settings are saved through the plugin against its current revision", async () => {
   const { client, calls } = fakeClient();
-  const local = new DaemonLocal(client, directory);
+  const local = new DaemonLocal(client, directory, sourcesFile());
   await local.apply(entry(DEMO_SETTINGS, settings({ theme: "light" })), await view(local), everything);
   assert.deepEqual(calls, [
     ["rpc", "demo", "settings.prefs.read", {}],
@@ -150,7 +152,7 @@ test("a revision conflict is retried, and a rejection waits", async () => {
       return writes === 1 ? { status: "conflict", error: "changed" } : { status: "saved" };
     },
   });
-  const local = new DaemonLocal(client, directory);
+  const local = new DaemonLocal(client, directory, sourcesFile());
   await local.apply(entry(DEMO_SETTINGS, settings({ theme: "light" })), await view(local), everything);
   assert.equal(writes, 2);
 
@@ -160,7 +162,7 @@ test("a revision conflict is retried, and a rejection waits", async () => {
         ? { status: "ready", revision: "r" }
         : { status: "invalid", error: "bad theme" },
   });
-  const strict = new DaemonLocal(rejecting.client, directory);
+  const strict = new DaemonLocal(rejecting.client, directory, sourcesFile());
   await assert.rejects(
     strict.apply(entry(DEMO_SETTINGS, settings({ theme: 7 })), await view(strict), everything),
     (error: unknown) => error instanceof WaitingError && /bad theme/.test(error.message),
@@ -169,7 +171,7 @@ test("a revision conflict is retried, and a rejection waits", async () => {
 
 test("settings from another schema version wait instead of being written", async () => {
   const { client, calls } = fakeClient();
-  const local = new DaemonLocal(client, directory);
+  const local = new DaemonLocal(client, directory, sourcesFile());
   await assert.rejects(
     local.apply(entry(DEMO_SETTINGS, settings({ theme: "light" }, 2)), await view(local), everything),
     WaitingError,
@@ -180,7 +182,7 @@ test("settings from another schema version wait instead of being written", async
 test("plugin and settings change events trigger a scan", async () => {
   const { client, calls, emit } = fakeClient();
   let changes = 0;
-  const stop = new DaemonLocal(client, directory).watch(() => {
+  const stop = new DaemonLocal(client, directory, sourcesFile()).watch(() => {
     changes += 1;
   });
   assert.deepEqual(calls, [

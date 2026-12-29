@@ -22,6 +22,8 @@ export interface ReplicaState {
   initializedAt: number | null;
   entries: Record<string, Entry>;
   observed: Record<string, string>;
+  /** Plugins uninstalled here whose removal has not been sent yet, with the time it will be. */
+  removals?: Record<string, number>;
 }
 
 export type LocalSnapshot = ReadonlyMap<string, JsonValue>;
@@ -36,15 +38,19 @@ export class Replica {
   private readonly clock: HybridClock;
   private readonly entries: Map<string, Entry>;
   private readonly observed: Map<string, string>;
+  private readonly removals: Map<string, number>;
   private readonly now: () => number;
+  private readonly removalDelayMs: number;
   private initializedAt: number | null;
 
-  constructor(state: ReplicaState, now: () => number = Date.now) {
+  constructor(state: ReplicaState, now: () => number = Date.now, removalDelayMs = REMOVAL_DELAY_MS) {
     this.host = state.host;
     this.now = now;
+    this.removalDelayMs = removalDelayMs;
     this.clock = new HybridClock(state.host, state.clock, now);
     this.entries = new Map(Object.entries(state.entries));
     this.observed = new Map(Object.entries(state.observed));
+    this.removals = new Map(Object.entries(state.removals ?? {}));
     this.initializedAt = state.initializedAt;
   }
 
@@ -55,10 +61,12 @@ export class Replica {
     const changed: Entry[] = [];
     for (const key of keys) {
       if (!scope.includes(key)) {
+        this.removals.delete(key);
         this.observed.set(key, EXCLUDED);
         continue;
       }
       const value = localValue(key, local);
+      if (!isRemoved(value)) this.removals.delete(key);
       if (value === undefined) {
         this.observed.delete(key);
         continue;
@@ -84,6 +92,10 @@ export class Replica {
         continue;
       }
       if (entry && sameProjection(scope, key, entry.value, value)) continue;
+      if (isRemoved(value) && this.delayRemoval(key)) {
+        this.observed.set(key, previous);
+        continue;
+      }
       changed.push(this.put(key, this.clock.tick(), scope.publish(key, value, entry?.value)));
     }
     this.initializedAt = startedAt;
@@ -138,6 +150,8 @@ export class Replica {
       const current = this.entries.get(entry.key);
       if (current && compareStamps(entry.stamp, current.stamp) <= 0) continue;
       this.entries.set(entry.key, entry);
+      // Newer than the uninstall that is still waiting, so it wins over it.
+      if (this.removals.has(entry.key)) this.cancelRemoval(entry.key);
       accepted.push(entry);
     }
     return accepted;
@@ -148,11 +162,26 @@ export class Replica {
     this.observed.set(key, hashValue(value));
   }
 
+  /** Plugins uninstalled here whose removal is still to be sent, with the time it will be. */
+  waitingRemovals(): ReadonlyMap<string, number> {
+    return this.removals;
+  }
+
+  /** Lets the next scan send a removal that is still waiting. */
+  confirmRemoval(key: string): void {
+    if (this.removals.has(key)) this.removals.set(key, 0);
+  }
+
+  /** Forgets an uninstall that was not sent yet, so the plugin counts as missing here and is installed again. */
+  cancelRemoval(key: string): void {
+    if (this.removals.delete(key)) this.observed.set(key, REMOVED_HASH);
+  }
+
   pending(local: LocalSnapshot, scope: Scope): Entry[] {
     const pending: Entry[] = [];
     for (const entry of this.entries.values()) {
       const parsed = parseKey(entry.key);
-      if (!parsed || !scope.includes(entry.key)) continue;
+      if (!parsed || !scope.includes(entry.key) || this.removals.has(entry.key)) continue;
       if (parsed.type === "settings") {
         const plugin = local.get(pluginKey(parsed.pluginId));
         if (plugin === undefined || isRemoved(plugin) || isRemoved(entry.value)) continue;
@@ -200,6 +229,7 @@ export class Replica {
       initializedAt: this.initializedAt,
       entries: Object.fromEntries(this.entries),
       observed: Object.fromEntries(this.observed),
+      removals: Object.fromEntries(this.removals),
     };
   }
 
@@ -207,6 +237,17 @@ export class Replica {
     const seen = this.observed.get(key);
     if (seen !== undefined || this.initializedAt === null) return seen;
     return parseKey(key)?.type === "plugin" ? REMOVED_HASH : undefined;
+  }
+
+  /** Whether an uninstall still has to wait, which leaves time to install the plugin from another source. */
+  private delayRemoval(key: string): boolean {
+    const sendAt = this.removals.get(key) ?? this.now() + this.removalDelayMs;
+    if (sendAt <= this.now()) {
+      this.removals.delete(key);
+      return false;
+    }
+    this.removals.set(key, sendAt);
+    return true;
   }
 
   private put(key: string, stamp: Stamp, value: JsonValue): Entry {
@@ -217,6 +258,7 @@ export class Replica {
 }
 
 const EXCLUDED = "excluded";
+const REMOVAL_DELAY_MS = 60_000;
 const HOST_REFRESH_MS = 86_400_000;
 const HOST_MAX_AGE_MS = 30 * 86_400_000;
 
