@@ -23,6 +23,10 @@ These are written in upstream's style, one commit each, so they can go back upst
   off, and the Docker section lists these queries with how long each took. The cache moved from `index.server.ts`
   to `server/cache.ts`, with tests.
 - The screen polls only while the app is in the foreground and, on desktop and web, its window has focus.
+- The UI components come from `@getpaseo/plugin/client/ui`; `client/react-native` is its deprecated name.
+
+These changes need Paseo 0.23, so `package.json` builds against SDK 0.23.0 (upstream: 0.11.4) and
+`paseo-plugin.json` requires `>=0.23.0`.
 
 These stay in this copy:
 
@@ -31,8 +35,9 @@ These stay in this copy:
   one.
 - `LICENSE`, copied from upstream's repository root.
 
-Everything else, including `package.json`, `tsconfig.json` and the test runner (`tsx --test`), is upstream's. So is
-the formatting: format changes with upstream's Prettier, 3.6.2, since a newer one rewraps lines upstream wrote.
+Everything else, including the rest of `package.json`, `tsconfig.json` and the test runner (`tsx --test`), is
+upstream's. So is the formatting: format changes with upstream's Prettier, 3.6.2, since a newer one rewraps lines
+upstream wrote.
 
 ## Install from this repository
 
