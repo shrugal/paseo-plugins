@@ -40,6 +40,8 @@ for (const extension of ['py', 'ts']) test(`${extension} diagnostics, hover and 
     const completionLine = python ? 3 : 2;
     const completions = (await languages.inspect(root, 'diagnostics', path, buffers, { line: completionLine, character: 3 }, 'completion')).completions;
     assert.ok(completions?.some(item => item.label.includes('greet')), JSON.stringify(completions?.slice(0, 10)));
+    const uses = (await languages.inspect(root, 'diagnostics', path, buffers, { line: 0, character: python ? 5 : 10 }, 'highlights')).highlights;
+    assert.deepEqual(uses?.map(item => item.start.line).sort(), python ? [0, 2] : [0, 1], JSON.stringify(uses));
     const callLine = python ? 2 : 1;
     const call = buffers[0].text.split('\n')[callLine];
     const signature = (await languages.inspect(root, 'diagnostics', path, buffers, { line: callLine, character: call.indexOf(', 2') + 2 }, 'signature')).signature;

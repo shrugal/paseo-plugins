@@ -15,7 +15,7 @@ import { renameFiles } from './rename.ts';
 import { outlineSymbols, rankMatches, workspaceMatches, MAX_MATCHES } from './symbols.ts';
 
 const provider = z.union([z.boolean(), z.record(z.string(), z.unknown())]);
-const initialization = z.object({ capabilities: z.object({ positionEncoding: z.string().optional(), definitionProvider: provider.optional(), referencesProvider: provider.optional(), diagnosticProvider: provider.optional(), hoverProvider: provider.optional(), signatureHelpProvider: provider.optional(), completionProvider: provider.optional(), renameProvider: provider.optional(), documentSymbolProvider: provider.optional(), workspaceSymbolProvider: provider.optional() }) });
+const initialization = z.object({ capabilities: z.object({ positionEncoding: z.string().optional(), definitionProvider: provider.optional(), referencesProvider: provider.optional(), diagnosticProvider: provider.optional(), hoverProvider: provider.optional(), signatureHelpProvider: provider.optional(), completionProvider: provider.optional(), renameProvider: provider.optional(), documentSymbolProvider: provider.optional(), workspaceSymbolProvider: provider.optional(), documentHighlightProvider: provider.optional() }) });
 const completionItem = z.object({ label: z.string().max(8000), insertText: z.string().max(32000).optional(), insertTextFormat: z.number().optional(), detail: z.string().max(8000).optional(), textEdit: z.object({ newText: z.string().max(32000), range }).optional(), additionalTextEdits: z.array(z.unknown()).optional(), command: z.unknown().optional() });
 export function completionItems(value: unknown) {
   const response = z.union([z.null(), z.array(z.unknown()), z.object({ items: z.array(z.unknown()) })]).parse(value);
@@ -25,6 +25,9 @@ export function completionItems(value: unknown) {
     if (!item.success || item.data.insertTextFormat === 2 || item.data.additionalTextEdits?.length || item.data.command) return [];
     return [{ label: item.data.label, insertText: item.data.textEdit?.newText ?? item.data.insertText ?? item.data.label, range: item.data.textEdit?.range, detail: item.data.detail }];
   }).slice(0, 500);
+}
+function highlightRanges(value: unknown) {
+  return z.array(z.object({ range })).nullable().parse(value)?.slice(0, 1000).map(item => item.range) ?? [];
 }
 export type DiffView = { disk?: string[]; shown?: ShownLine[] };
 // The line numbers whose text in the diff is still the text of the file.
@@ -165,7 +168,7 @@ class Session {
       const response = initialization.parse(await connection.sendRequest('initialize', {
         processId: process.pid, rootUri: pathToFileURL(root).href,
         workspaceFolders: [{ uri: pathToFileURL(root).href, name: root }],
-        capabilities: { general: { positionEncodings: ['utf-16'] }, workspace: { configuration: true, didChangeConfiguration: { dynamicRegistration: false }, workspaceFolders: true, workspaceEdit: { documentChanges: true }, symbol: { symbolKind } }, window: { workDoneProgress: true }, textDocument: { definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true }, hover: { contentFormat: ['markdown', 'plaintext'] }, signatureHelp: { contextSupport: true, signatureInformation: { documentationFormat: ['plaintext', 'markdown'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } }, publishDiagnostics: { versionSupport: true }, diagnostic: { dynamicRegistration: false }, documentSymbol: { hierarchicalDocumentSymbolSupport: true, symbolKind } } },
+        capabilities: { general: { positionEncodings: ['utf-16'] }, workspace: { configuration: true, didChangeConfiguration: { dynamicRegistration: false }, workspaceFolders: true, workspaceEdit: { documentChanges: true }, symbol: { symbolKind } }, window: { workDoneProgress: true }, textDocument: { definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true }, hover: { contentFormat: ['markdown', 'plaintext'] }, signatureHelp: { contextSupport: true, signatureInformation: { documentationFormat: ['plaintext', 'markdown'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } }, publishDiagnostics: { versionSupport: true }, diagnostic: { dynamicRegistration: false }, documentHighlight: { dynamicRegistration: false }, documentSymbol: { hierarchicalDocumentSymbolSupport: true, symbolKind } } },
         initializationOptions: config.initializationOptions,
       }));
       if (response.capabilities.positionEncoding && response.capabilities.positionEncoding !== 'utf-16') throw new Error('Language server selected an unsupported position encoding. UTF-16 is required.');
@@ -177,7 +180,7 @@ class Session {
     const initialized = () => { this.initializing = false; changed(); };
     void this.ready.then(initialized, initialized);
   }
-  query(files: { absolute: string; text: string; languageId: string }[], absolute: string, position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename' | 'symbols' | 'workspaceSymbols', timeoutMs: number, newName?: string, search?: string) {
+  query(files: { absolute: string; text: string; languageId: string }[], absolute: string, position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'highlights' | 'rename' | 'symbols' | 'workspaceSymbols', timeoutMs: number, newName?: string, search?: string) {
     const work = this.queue.catch(() => {}).then(async () => {
       if (this.closing) throw new Error('Language server session closed. Retry navigation.');
       this.lastUsed = Date.now();
@@ -235,6 +238,7 @@ class Session {
           if (kind === 'completion') return { diagnostics: [], completions: capabilities.completionProvider ? completionItems(await this.connection.sendRequest('textDocument/completion', { textDocument: { uri: pathToFileURL(absolute).href }, position })) : [] };
           if (kind === 'signature') return { diagnostics: [], signature: capabilities.signatureHelpProvider ? signatureInfo(await this.connection.sendRequest('textDocument/signatureHelp', { textDocument: { uri: pathToFileURL(absolute).href }, position, context: { triggerKind: 1, isRetrigger: false } })) : null };
           if (kind === 'hover') return { diagnostics: [], hover: capabilities.hoverProvider ? hoverContent(await this.connection.sendRequest('textDocument/hover', { textDocument: { uri: pathToFileURL(absolute).href }, position })) : null };
+          if (kind === 'highlights') return { diagnostics: [], highlights: capabilities.documentHighlightProvider ? highlightRanges(await this.connection.sendRequest('textDocument/documentHighlight', { textDocument: { uri: pathToFileURL(absolute).href }, position })) : [] };
           if (kind === 'diagnostics') {
             const uri = pathToFileURL(absolute).href;
             if (capabilities.diagnosticProvider) {
@@ -290,7 +294,7 @@ export class Languages {
   async lookup(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references', timeoutMs = 30_000, diff: DiffView = {}) {
     return await this.request(root, editorId, path, buffers, position, kind, timeoutMs, undefined, diff) as { targets: Target[]; omitted: number };
   }
-  async inspect(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'diagnostics' | 'hover' | 'signature' | 'completion' = 'diagnostics', diff: DiffView = {}) {
+  async inspect(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'diagnostics' | 'hover' | 'signature' | 'completion' | 'highlights' = 'diagnostics', diff: DiffView = {}) {
     return await this.request(root, editorId, path, buffers, position, kind, 30_000, undefined, diff) as Inspection;
   }
   async rename(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, newName?: string) {
@@ -370,7 +374,7 @@ export class Languages {
     }
     return { key, session };
   }
-  private async request(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'rename' | 'symbols', timeoutMs: number, newName?: string, diff: DiffView = {}): Promise<{ targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult> {
+  private async request(root: string, editorId: string, path: string, buffers: z.output<typeof buffer>[], position: z.output<typeof point>, kind: 'definition' | 'references' | 'diagnostics' | 'hover' | 'signature' | 'completion' | 'highlights' | 'rename' | 'symbols', timeoutMs: number, newName?: string, diff: DiffView = {}): Promise<{ targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult> {
     if (this.stopped) throw new Error('Editor plugin stopped.');
     root = await realpath(root);
     let servers: ScopedServer[];
@@ -393,7 +397,8 @@ export class Languages {
     const { key, session } = this.session(root, editorId, config);
     try {
       const result = await session.query(files, file.absolute, position, kind, timeoutMs, newName) as { targets: Target[]; omitted: number } | Inspection | RenameResult | SymbolsResult;
-      return shown && 'diagnostics' in result ? { ...result, diagnostics: result.diagnostics.filter(item => shown.has(item.range.start.line)) } : result;
+      if (!shown || !('diagnostics' in result)) return result;
+      return { ...result, diagnostics: result.diagnostics.filter(item => shown.has(item.range.start.line)), ...(result.highlights ? { highlights: result.highlights.filter(item => shown.has(item.start.line)) } : {}) };
     }
     catch (error) { if (this.sessions.get(key) === session) this.sessions.delete(key); throw error; }
   }

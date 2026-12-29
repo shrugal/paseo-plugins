@@ -5,7 +5,7 @@ import { appendMarkdown } from './markdown.ts';
 import { Completions } from './completion.ts';
 import { nativeEditors, editorBuffers, type Binding } from './native.ts';
 import { diffLayer, diffSurfaces, inDiff, surfaceAt, workspaceBuffers } from './diff.ts';
-import { diffPoint, rangeBoxes, shownLines, visibleFiles, wordAt, type DiffModel, type DiffSurface } from './diff-layout.ts';
+import { diffPoint, rangeBoxes, shownLines, visibleFiles, wordAt, type DiffModel, type DiffPoint, type DiffSurface } from './diff-layout.ts';
 import { lineSpan, markedAt, markedFiles, markedLines, markedPoint, shownOf, textRange, type MarkedLine } from './marked.ts';
 import { positionOffset, type Diagnostic, type EditorApi, type ShownLine, type Signature, type Target, type TooltipBlock } from '../shared/contracts.ts';
 
@@ -18,6 +18,9 @@ type DiffRecord = { workspaceId: string; path: string; model?: DiffModel; shown:
 type MarkedRecord = DiffRecord & { root: HTMLElement };
 // A word on a line that a diff or marked code shows, looked up like the text of an editor.
 type ShownLink = { path: string; line: number; from: number; to: number; text: string; found: boolean };
+// The uses of the symbol under an editor's caret, as offsets in `doc`, and of the symbol clicked last in a diff.
+type Uses = { binding: Binding; doc: EditorView['state']['doc']; ranges: { from: number; to: number }[] };
+type DiffUses = { root: HTMLElement; workspaceId: string; path: string; signature: string; ranges: Target['range'][] };
 type ShownPoint = { workspaceId: string; path: string; line: number; character: number; text: string };
 type DiffLink = ShownLink & { root: HTMLElement; scroll: HTMLElement; cursor: string };
 type MarkedLink = ShownLink & { element: HTMLElement };
@@ -26,6 +29,16 @@ function covers(range: Target['range'], line: number, character: number) {
   return (line > range.start.line || (line === range.start.line && character >= range.start.character)) && (line < range.end.line || (line === range.end.line && character <= range.end.character));
 }
 
+// DOM ranges of the text between two offsets, as far as the editor renders it.
+function visibleRanges(view: EditorView, from: number, to: number) {
+  return view.visibleRanges.flatMap(visible => {
+    const start = Math.max(from, visible.from), end = Math.min(to, visible.to);
+    if (start >= end) return [];
+    const a = view.domAtPos(start), b = view.domAtPos(end), range = document.createRange();
+    range.setStart(a.node, a.offset); range.setEnd(b.node, b.offset);
+    return [range];
+  });
+}
 // Browser highlights style rendered text without adding a second CodeMirror runtime to the host state.
 export class Intelligence {
   private records = new Map<EditorView, RecordState>();
@@ -37,7 +50,9 @@ export class Intelligence {
   private hoverTimer?: ReturnType<typeof setTimeout>;
   private frame = 0;
   private hoverRequest = 0;
-  private signatureContext?: { binding: Binding; doc: EditorView['state']['doc']; head: number; changed: number; requested: boolean };
+  private signatureContext?: { binding: Binding; doc: EditorView['state']['doc']; head: number; changed: number; requested: boolean; marked: boolean };
+  private uses?: Uses;
+  private diffUses?: DiffUses;
   private signaturePending = false;
   private workspaces = new Set<string>();
   private pointer?: { x: number; y: number; target: EventTarget | null };
@@ -64,6 +79,7 @@ export class Intelligence {
     this.tooltip.id = this.id; this.tooltip.dataset.lspTooltip = ''; this.tooltip.setAttribute('role', 'tooltip');
     document.body.append(this.tooltip); this.update(api, colors, notify); this.hide();
     document.addEventListener('mousemove', this.mouse, true);
+    document.addEventListener('pointerdown', this.press, true);
     document.addEventListener('keydown', this.key, true);
     document.addEventListener('keyup', this.keyUp, true);
     document.addEventListener('scroll', this.scroll, true);
@@ -75,6 +91,7 @@ export class Intelligence {
   update(api: EditorApi, colors: IntelligenceColors, notify: (message: string, error?: boolean) => void) {
     this.api = api; this.notify = notify; this.colors = colors;
     this.style.textContent = `::highlight(${this.id}-link) { text-decoration: underline; text-underline-offset: 3px; }
+::highlight(${this.id}-uses) { background-color: color-mix(in srgb, ${colors.accent} 22%, transparent); }
 [data-testid="file-source-editor"][data-lsp-link] .cm-content { cursor: pointer; }
 [data-lsp-line][data-lsp-link] { cursor: pointer; }
 ` + [1, 2, 3, 4].map(severity => `::highlight(${this.id}-${severity}) { text-decoration: underline wavy ${severity === 1 ? '#ed6666' : severity === 2 ? '#d6a642' : colors.accent}; text-underline-offset: 3px; }`).join('\n') + `
@@ -125,12 +142,13 @@ export class Intelligence {
   private hide() { this.hoverRequest++; clearTimeout(this.hoverTimer); this.tooltip.style.display = 'none'; }
   private key = (event: KeyboardEvent) => {
     this.hide();
+    if (event.key === 'Escape') this.clearDiffUses();
     if (event.key === 'Control' || event.key === 'Meta') this.updateLink(); else this.clearLink();
     if (event.ctrlKey && event.shiftKey && event.code === 'Space' && !event.altKey && !event.metaKey) {
       const binding = nativeEditors(this.hostId).find(item => item.element.contains(event.target as Node));
       if (binding) {
         event.preventDefault(); event.stopImmediatePropagation();
-        this.signatureContext = { binding, doc: binding.view.state.doc, head: binding.view.state.selection.main.head, changed: 0, requested: false };
+        this.signatureContext = { binding, doc: binding.view.state.doc, head: binding.view.state.selection.main.head, changed: 0, requested: false, marked: false };
       }
     }
   };
@@ -333,6 +351,43 @@ export class Intelligence {
     } catch { /* Unsupported or unavailable signature help must not interrupt typing. */ }
     finally { this.signaturePending = false; }
   }
+  private async findUses(context: NonNullable<Intelligence['signatureContext']>) {
+    context.marked = true;
+    const { binding, doc, head } = context;
+    if (!binding.view.state.wordAt(head)) return;
+    const siblings = nativeEditors(this.hostId, binding.pane.workspaceId), docs = siblings.map(item => item.view.state.doc);
+    try {
+      const line = doc.lineAt(head);
+      this.workspaces.add(binding.pane.workspaceId);
+      const response = await this.api.inspect({ kind: 'highlights', workspaceId: binding.pane.workspaceId, editorId: this.editorId, path: binding.path, buffers: editorBuffers(binding, siblings), position: { line: line.number - 1, character: head - line.from }, disk: this.disk(binding.pane.workspaceId) });
+      if (this.stopped || this.signatureContext !== context || binding.view.state.doc !== doc || siblings.some((item, index) => item.view.state.doc !== docs[index])) return;
+      const offset = (point: Target['range']['start']) => { const line = doc.line(Math.min(point.line + 1, doc.lines)); return Math.min(line.from + point.character, line.to); };
+      this.uses = { binding, doc, ranges: (response.highlights ?? []).map(range => ({ from: offset(range.start), to: offset(range.end) })) }; this.paint();
+    } catch { /* A server that cannot list a symbol's uses leaves the text unmarked. */ }
+  }
+  private press = (event: PointerEvent) => {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey) return;
+    const surface = surfaceAt(this.hostId, event.target); if (!surface) return;
+    const point = diffPoint(surface, event.clientX, event.clientY);
+    if (point?.over && wordAt(point.cell.content, point.character)) this.markUses(point); else this.clearDiffUses();
+  };
+  private clearDiffUses() { const marked = this.diffUses?.ranges.length; this.diffUses = undefined; if (marked) this.paintDiffs(); }
+  // Marks the uses of a symbol in the file that a diff shows. The server leaves out lines that differ from the file.
+  markUses(point: DiffPoint) {
+    const { surface: { root, model, pane: { workspaceId } }, path, line, character } = point;
+    const shown = shownLines(model, path), signature = JSON.stringify(shown), current = this.diffUses;
+    if (current && current.root === root && current.path === path && current.signature === signature && current.ranges.some(range => covers(range, line, character))) return;
+    this.clearDiffUses();
+    const uses: DiffUses = { root, workspaceId, path, signature, ranges: [] };
+    this.diffUses = uses; this.workspaces.add(workspaceId);
+    void (async () => {
+      try {
+        const response = await this.api.inspect({ kind: 'highlights', workspaceId, editorId: this.editorId, path, buffers: workspaceBuffers(this.hostId, workspaceId), position: { line, character }, disk: this.disk(workspaceId, path), shown });
+        if (this.stopped || this.diffUses !== uses) return;
+        uses.ranges = response.highlights ?? []; this.paintDiffs();
+      } catch { /* As in an editor, the text stays unmarked. */ }
+    })();
+  }
   private showSignature(signature: Signature, x: number, y: number, binding: Binding, highlighter?: CodeHighlighter) {
     this.showTooltip('', x, y, editorFont(binding));
     this.tooltip.dataset.lspTooltip = 'signature';
@@ -355,8 +410,11 @@ export class Intelligence {
     if (focused) {
       const doc = focused.view.state.doc, head = focused.view.state.selection.main.head;
       if (this.signatureContext?.binding.view !== focused.view || this.signatureContext.doc !== doc || this.signatureContext.head !== head) {
-        this.hide(); this.signatureContext = { binding: focused, doc, head, changed: Date.now(), requested: false };
+        this.hide(); this.signatureContext = { binding: focused, doc, head, changed: Date.now(), requested: false, marked: false };
+        // The marks stay while the caret moves within them.
+        if (this.uses && (this.uses.binding.view !== focused.view || this.uses.doc !== doc || !this.uses.ranges.some(({ from, to }) => from <= head && head <= to))) { this.uses = undefined; this.paint(); }
       }
+      if (!this.signatureContext.marked && Date.now() - this.signatureContext.changed >= 250) void this.findUses(this.signatureContext);
       if (!this.signatureContext.requested && !this.signaturePending && Date.now() - this.signatureContext.changed >= 250) void this.signature(this.signatureContext);
     } else if (this.signatureContext) { this.signatureContext = undefined; this.hide(); }
     const views = new Set(bindings.map(binding => binding.view));
@@ -444,14 +502,19 @@ export class Intelligence {
       if (uncovered) record.checked = Date.now() + 29_000;
     } finally { record.pending = false; }
   }
-  // Squiggles and the Ctrl/Cmd link underline sit in a layer over the diff's canvas; the canvas has no text to highlight.
+  // Squiggles, a symbol's uses and the Ctrl/Cmd link underline sit in a layer over the diff's canvas; the canvas has no text to highlight.
   private paintDiffs() {
     if (this.stopped) return;
     for (const surface of diffSurfaces(this.hostId)) {
       this.diffModels.set(surface.root, surface.model);
       const layer = diffLayer(surface, this.id), marks: HTMLElement[] = [];
       for (const file of surface.model.files) {
-        const record = this.diffRecords.get(`${surface.pane.workspaceId}\n${file.path}`);
+        const record = this.diffRecords.get(`${surface.pane.workspaceId}\n${file.path}`), uses = this.diffUses;
+        if (uses && uses.root === surface.root && uses.path === file.path && uses.signature === record?.signature) for (const { box } of rangeBoxes(surface, file.path, uses.ranges.map(range => ({ range, value: 0 })))) {
+          const mark = document.createElement('div');
+          mark.style.cssText = `position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;border-radius:2px;background:color-mix(in srgb,${this.colors.accent} 22%,transparent)`;
+          marks.push(mark);
+        }
         for (const { box, value } of rangeBoxes(surface, file.path, (record?.diagnostics ?? []).map(item => ({ range: item.range, value: item.severity })))) {
           const mark = document.createElement('div'), color = encodeURIComponent(severityColor(value, this.colors.accent));
           mark.style.cssText = `position:absolute;left:${box.left}px;top:${box.top + box.height - 4}px;width:${box.width}px;height:3px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath d='M0 2.5L1.5 .5L3 2.5L4.5 .5L6 2.5' fill='none' stroke='${color}'/%3E%3C/svg%3E") repeat-x left bottom`;
@@ -493,16 +556,15 @@ export class Intelligence {
       for (const diagnostic of diagnostics) {
         try {
           const from = positionOffset(text, diagnostic.range.start), to = positionOffset(text, diagnostic.range.end);
-          for (const visible of binding.view.visibleRanges) {
-            const start = Math.max(from, visible.from), end = Math.min(Math.max(from + 1, to), visible.to);
-            if (start >= end) continue;
-            const a = binding.view.domAtPos(start), b = binding.view.domAtPos(end);
-            const range = document.createRange(); range.setStart(a.node, a.offset); range.setEnd(b.node, b.offset);
-            highlights[diagnostic.severity - 1].add(range);
-          }
+          for (const range of visibleRanges(binding.view, from, Math.max(from + 1, to))) highlights[diagnostic.severity - 1].add(range);
         } catch { /* A server range may refer to text that has since changed. */ }
       }
     }
+    const uses = new Highlight(), marked = this.uses;
+    if (marked?.binding.element.isConnected && marked.binding.view.state.doc === marked.doc) for (const { from, to } of marked.ranges) {
+      try { for (const range of visibleRanges(marked.binding.view, from, to)) uses.add(range); } catch { /* The next paint draws it again. */ }
+    }
+    CSS.highlights.set(`${this.id}-uses`, uses);
     // Marked lines keep their squiggles only while they still show the text that was checked.
     for (const { root, workspaceId, path, shown, diagnostics } of this.markedRecords.values()) {
       if (!diagnostics.length || !root.isConnected) continue;
@@ -522,8 +584,9 @@ export class Intelligence {
     this.clearLink();
     this.stopped = true; clearInterval(this.timer); this.observer.disconnect(); cancelAnimationFrame(this.frame); cancelAnimationFrame(this.diffFrame); this.hide(); this.completions.dispose();
     for (const layer of document.querySelectorAll(`[data-lsp-diff="${this.id}"]`)) layer.remove();
-    document.removeEventListener('mousemove', this.mouse, true); document.removeEventListener('keydown', this.key, true); document.removeEventListener('keyup', this.keyUp, true); document.removeEventListener('scroll', this.scroll, true); window.removeEventListener('blur', this.clearLink);
+    document.removeEventListener('mousemove', this.mouse, true); document.removeEventListener('pointerdown', this.press, true); document.removeEventListener('keydown', this.key, true); document.removeEventListener('keyup', this.keyUp, true); document.removeEventListener('scroll', this.scroll, true); window.removeEventListener('blur', this.clearLink);
     this.style.remove(); this.tooltip.remove(); for (let i = 1; i <= 4; i++) CSS.highlights?.delete(`${this.id}-${i}`);
+    CSS.highlights?.delete(`${this.id}-uses`);
     await Promise.all([...this.workspaces].map(workspaceId => this.api.release({ workspaceId, editorId: this.editorId }).catch(() => {})));
   }
 }

@@ -84,11 +84,13 @@ test('the server reads diff files from disk and keeps only positions and diagnos
   const languages = new Languages();
   try {
     await mkdir(join(root, '.paseo'));
-    await writeFile(join(root, '.paseo/lsp.json'), JSON.stringify({ servers: { test: { command: process.execPath, args: [fileURLToPath(new URL('./recording-server.mjs', import.meta.url)), trace], languages: { py: 'python' }, initializationOptions: { pull: true, diagnostics: [0, 1, 2].map(diagnostic) } } } }));
+    await writeFile(join(root, '.paseo/lsp.json'), JSON.stringify({ servers: { test: { command: process.execPath, args: [fileURLToPath(new URL('./recording-server.mjs', import.meta.url)), trace], languages: { py: 'python' }, initializationOptions: { pull: true, diagnostics: [0, 1, 2].map(diagnostic), highlights: [0, 1, 2].map(line => ({ range: diagnostic(line).range })) } } } }));
     await writeFile(join(root, 'main.py'), 'a = 1\nb = 2\nc = 3\n');
     const shown = [{ line: 0, text: 'a = 1' }, { line: 1, text: 'b = changed' }];
     const inspected = await languages.inspect(root, 'diff', 'main.py', [], { line: 0, character: 0 }, 'diagnostics', { disk: ['main.py', 'missing.py'], shown });
     assert.deepEqual(inspected.diagnostics.map(item => item.message), ['line 0']);
+    const uses = await languages.inspect(root, 'diff', 'main.py', [], { line: 0, character: 0 }, 'highlights', { disk: ['main.py'], shown });
+    assert.deepEqual(uses.highlights?.map(item => item.start.line), [0], 'uses on lines that differ from the file are left out');
     assert.equal((await languages.lookup(root, 'diff', 'main.py', [], { line: 0, character: 1 }, 'definition', undefined, { disk: ['main.py'], shown })).targets[0].path, 'main.py');
     await assert.rejects(languages.lookup(root, 'diff', 'main.py', [], { line: 1, character: 1 }, 'definition', undefined, { disk: ['main.py'], shown }), /differs from the file/);
     await assert.rejects(languages.lookup(root, 'diff', 'main.py', [], { line: 0, character: 1 }, 'definition'), /Active editor buffer was not supplied/);

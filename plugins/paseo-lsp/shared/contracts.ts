@@ -19,7 +19,7 @@ export const signature = z.object({ label: z.string().max(8000), parameter: z.tu
 export type Signature = z.output<typeof signature>;
 export const completion = z.object({ label: z.string().max(8000), insertText: z.string().max(32000), range: range.optional(), detail: z.string().max(8000).optional() });
 export type Completion = z.output<typeof completion>;
-export const inspection = z.object({ completions: z.array(completion).max(500).optional(), diagnostics: z.array(diagnostic).max(1000), hover: z.array(tooltipBlock).max(128).nullable().optional(), signature: signature.nullable().optional() });
+export const inspection = z.object({ completions: z.array(completion).max(500).optional(), diagnostics: z.array(diagnostic).max(1000), hover: z.array(tooltipBlock).max(128).nullable().optional(), signature: signature.nullable().optional(), highlights: z.array(range).max(1000).optional() });
 export type Inspection = z.output<typeof inspection>;
 // Paseo's diff viewer shows files as Git sees them. `disk` names files to read from disk where no buffer supplies them,
 // and `shown` holds the active file's lines as the diff shows them: a position must be on a line that still matches the
@@ -30,7 +30,7 @@ const fromDiff = { disk: z.array(path).max(30).optional(), shown: z.array(shownL
 // Every call can start the language servers a repository configures, so on a protected host each one needs the
 // permission that opening a terminal in the workspace needs.
 const permissions = ['workspace.write'] as const;
-export const inspect = defineRpc({ name: 'editor.inspect', permissions, input: file.extend({ kind: z.enum(['diagnostics', 'hover', 'signature', 'completion']).default('diagnostics'), editorId: z.string().min(1).max(100), position: point, buffers: z.array(buffer).max(30), ...fromDiff }), output: inspection });
+export const inspect = defineRpc({ name: 'editor.inspect', permissions, input: file.extend({ kind: z.enum(['diagnostics', 'hover', 'signature', 'completion', 'highlights']).default('diagnostics'), editorId: z.string().min(1).max(100), position: point, buffers: z.array(buffer).max(30), ...fromDiff }), output: inspection });
 export const lookup = defineRpc({ name: 'editor.lookup', permissions, input: file.extend({ editorId: z.string().min(1).max(100), kind: z.enum(['definition', 'references']), position: point, buffers: z.array(buffer).max(30), ...fromDiff }), output: z.object({ targets: z.array(target), omitted: z.number().int().min(0) }) });
 export const restart = defineRpc({ name: 'editor.restart', permissions, input: workspace, output: z.object({}) });
 export const release = defineRpc({ name: 'editor.release', permissions, input: workspace.extend({ editorId: z.string().min(1).max(100) }), output: z.object({}) });

@@ -8,7 +8,7 @@ const documents = new Set();
 connection.onRequest('initialize', params => {
   options = params.initializationOptions;
   record({ event: 'initialize', cwd: process.cwd(), params });
-  return { capabilities: { definitionProvider: true, referencesProvider: true, ...(options?.pull ? { diagnosticProvider: {} } : {}), ...(options?.symbols ? { workspaceSymbolProvider: true } : {}) } };
+  return { capabilities: { definitionProvider: true, referencesProvider: true, ...(options?.pull ? { diagnosticProvider: {} } : {}), ...(options?.symbols ? { workspaceSymbolProvider: true } : {}), ...(options?.highlights ? { documentHighlightProvider: true } : {}) } };
 });
 // Ask for the sections a test lists, as servers that pull settings do, and record pushed settings.
 let configured = Promise.resolve();
@@ -25,6 +25,7 @@ const publish = params => connection.sendNotification('textDocument/publishDiagn
 connection.onNotification('textDocument/didOpen', params => { documents.add(params.textDocument.uri); if (!options?.pull) publish(params); });
 connection.onNotification('textDocument/didChange', params => { if (!options?.pull) publish(params); });
 connection.onRequest('textDocument/diagnostic', () => ({ kind: 'full', items: options?.diagnostics ?? [] }));
+connection.onRequest('textDocument/documentHighlight', () => options.highlights);
 connection.onNotification('textDocument/didClose', params => documents.delete(params.textDocument.uri));
 connection.onRequest('textDocument/definition', async params => {
   await configured;
