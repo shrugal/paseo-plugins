@@ -7,27 +7,12 @@ import { nameRange, type SymbolTarget } from './symbol-match.ts';
 import { setRenamePreview } from './rename-preview.ts';
 import type { EditorApi, Target } from '../shared/contracts.ts';
 import { setResults, clearResults, getHistory, setHistory, appendHistory } from './results.ts';
+import { nativePane, type Pane } from './pane.ts';
 import { surfaceAt, workspaceBuffers } from './diff.ts';
 import { diffPoint, wordAt, type DiffPoint } from './diff-layout.ts';
 import { markedAt, markedPoint, markedScope, type MarkedPoint } from './marked.ts';
 
-export type Pane = {
-  serverId: string; workspaceId: string; target: { kind: string; path?: string };
-  openFileInWorkspace(input: { location: { path: string; lineStart: number; lineEnd: number }; disposition: 'main' }): void;
-};
-type Fiber = { memoizedProps?: Record<string, unknown>; return?: Fiber | null };
 export type Binding = { element: HTMLElement; view: EditorView; pane: Pane; path: string };
-function object(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null; }
-
-// shortcut: React's DOM fiber key and Paseo's pane context are private; fail closed if their shapes change.
-export function nativePane(element: HTMLElement): Pane | undefined {
-  const key = Object.keys(element).find(key => key.startsWith('__reactFiber$'));
-  let fiber = key ? (element as unknown as Record<string, Fiber>)[key] : undefined;
-  for (let depth = 0; fiber && depth < 150; depth++, fiber = fiber.return ?? undefined) {
-    const value = fiber.memoizedProps?.value;
-    if (object(value) && typeof value.serverId === 'string' && typeof value.workspaceId === 'string' && object(value.target) && typeof value.openFileInWorkspace === 'function') return value as unknown as Pane;
-  }
-}
 export function nativeEditors(hostId: string, workspaceId?: string): Binding[] {
   const bindings: Binding[] = [];
   for (const element of document.querySelectorAll<HTMLElement>('[data-testid="file-source-editor"]')) {

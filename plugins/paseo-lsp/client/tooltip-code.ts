@@ -15,7 +15,7 @@ export function codeTokens(text: string, language: string) {
   return tokens;
 }
 
-// Paseo's parser table is keyed by file extension; LSP language IDs and fence names map onto it.
+// Paseo's table of editor languages is keyed by file extension; LSP language IDs and fence names map onto it.
 const extensions: Record<string, string> = {
   python: 'py', pyi: 'py', typescript: 'ts', typescriptreact: 'tsx', mts: 'ts', cts: 'ts', javascript: 'js', javascriptreact: 'jsx',
   rust: 'rs', golang: 'go', ruby: 'rb', csharp: 'cs', 'c#': 'cs', 'c++': 'cpp', 'objective-c': 'm', 'objective-cpp': 'mm', kotlin: 'kt',
@@ -28,23 +28,26 @@ export function editorLanguage(language: string) {
   return extensions[name] ?? name;
 }
 
+type Parser = { parse(text: string): unknown };
 type Host = {
-  languages: { getParserForFile(name: string): { parse(text: string): unknown } | null };
+  languages?: { getLanguageForFile(name: string): { parser: Parser } | null };
+  parsers?: { getParserForFile(name: string): Parser | null };
   highlight: { highlightTree(tree: unknown, highlighter: { style(tags: readonly unknown[]): string | null }, putStyle: (from: number, to: number, classes: string) => void): void };
   language: { highlightingFor(state: unknown, tags: readonly unknown[]): string | null };
 };
 let host: Promise<Host | undefined> | undefined;
 function method(candidate: unknown, name: string) { return typeof (candidate as Record<string, unknown> | undefined)?.[name] === 'function'; }
-// shortcut: uses Paseo's private parser table and the editor's highlight style, so tooltip code matches the
-// editor's languages and theme. Without them, Python and TypeScript/JavaScript fall back to the bundled parsers.
+// shortcut: uses Paseo's private table of editor languages, which held only parsers before 0.23, and the editor's
+// highlight style, so tooltip code matches the editor's languages and theme. Without them, Python and TypeScript/JavaScript fall back to the bundled parsers.
 export function editorHighlighter(state: () => unknown): Promise<CodeHighlighter | undefined> {
   host ??= hostModules({
-    languages: { name: 'getParserForFile', check: candidate => method(candidate, 'getParserForFile') },
+    languages: { name: 'getLanguageForFile', check: candidate => method(candidate, 'getLanguageForFile') },
+    parsers: { name: 'getParserForFile', check: candidate => method(candidate, 'getParserForFile') },
     highlight: { name: 'highlightTree', check: candidate => method(candidate, 'highlightTree') && method(candidate, 'tagHighlighter') },
     language: { name: 'highlightingFor', check: candidate => method(candidate, 'highlightingFor') },
-  }).then(found => found.languages && found.highlight && found.language ? found as Host : undefined).catch(() => undefined);
+  }).then(found => (found.languages || found.parsers) && found.highlight && found.language ? found as Host : undefined).catch(() => undefined);
   return host.then(modules => modules && ((text, language) => {
-    const parser = modules.languages.getParserForFile(editorLanguage(language));
+    const name = editorLanguage(language), parser = modules.languages ? modules.languages.getLanguageForFile(name)?.parser : modules.parsers?.getParserForFile(name);
     if (!parser) return undefined;
     const tokens: Tokens = [], current = state();
     modules.highlight.highlightTree(parser.parse(text), { style: tags => modules.language.highlightingFor(current, tags) }, (from, to, classes) => tokens.push({ from, to, classes }));

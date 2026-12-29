@@ -1,4 +1,4 @@
-import type { Pane } from './native.ts';
+import type { Pane } from './pane.ts';
 import type { ShownLine, Target } from '../shared/contracts.ts';
 
 // Paseo's diff viewer paints its text on a canvas. Its layout lives in refs of the component that renders it: a model

@@ -1,4 +1,5 @@
-import { nativePane, nativeEditors, editorBuffers } from './native.ts';
+import { nativePane } from './pane.ts';
+import { nativeEditors, editorBuffers } from './native.ts';
 import type { DiffModel, DiffSurface } from './diff-layout.ts';
 
 // Finds Paseo's diff viewers on the page and reads their layout; diff-layout.ts maps that layout to lines and boxes.
