@@ -25,6 +25,8 @@ These are written in upstream's style, one commit each, so they can go back upst
 - The screen polls only while the app is in the foreground and, on desktop and web, its window has focus. With
   Paseo's `useActionScope` it also stops while another page is open over it.
 - The UI components come from `@getpaseo/plugin/client/ui`; `client/react-native` is its deprecated name.
+- Collaborators on a shared host get a read-only screen. The summary and snapshot RPCs accept `daemon.read`, the
+  actions still need `daemon.manage`, and the snapshot's `canChange` tells the screen whether to offer them.
 
 These changes need Paseo 0.23, so `package.json` builds against SDK 0.23.0 (upstream: 0.11.4) and
 `paseo-plugin.json` requires `>=0.23.0`.

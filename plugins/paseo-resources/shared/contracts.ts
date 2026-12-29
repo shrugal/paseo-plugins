@@ -118,17 +118,25 @@ export type Container = z.infer<typeof container>;
 export type DockerProject = z.infer<typeof project>;
 export type DockerQuery = z.infer<typeof query>;
 
+// Who may call these on a shared host: anyone who can see the host can look, only its owners can
+// change something or make Docker size every container.
+const LOOK = ["daemon.read", "daemon.manage"] as const;
+const CHANGE = "daemon.manage";
+
 /** CPU and memory only, from the background sampler: cheap enough for the sidebar to poll. */
 export const summaryRpc = defineRpc({
   name: "resources.summary",
+  permissions: LOOK,
   input: z.object({}),
   output: z.object({ cpuPct: z.number().nullable(), memUsedBytes: bytes, memTotalBytes: bytes }),
 });
 
 export const snapshotRpc = defineRpc({
   name: "resources.snapshot",
+  permissions: LOOK,
   input: z.object({}),
-  output: snapshotSchema,
+  // whether the caller may use the actions below, so the screen offers them only then
+  output: snapshotSchema.extend({ canChange: z.boolean() }),
 });
 
 // Container names and Compose project names go to the docker CLI as arguments. The leading
@@ -140,6 +148,7 @@ export type PruneTarget = (typeof pruneTargets)[number];
 
 export const dockerActionRpc = defineRpc({
   name: "resources.docker",
+  permissions: CHANGE,
   input: z.discriminatedUnion("kind", [
     z.object({
       kind: z.literal("containers"),
@@ -157,12 +166,14 @@ export const dockerActionRpc = defineRpc({
 // drivers (btrfs), so it happens only when asked for, at most every 10 minutes.
 export const containerSizesRpc = defineRpc({
   name: "resources.docker.sizes",
+  permissions: CHANGE,
   input: z.object({}),
   output: z.object({ message: z.string() }),
 });
 
 export const signalProcessRpc = defineRpc({
   name: "resources.process.signal",
+  permissions: CHANGE,
   input: z.object({ pid: z.number().int().min(2), signal: z.enum(["SIGTERM", "SIGKILL"]) }),
   output: z.object({ message: z.string() }),
 });
