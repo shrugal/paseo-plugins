@@ -6,13 +6,25 @@ import {
   snapshotRpc,
   summaryRpc,
 } from "./shared/contracts";
+import { deletedFolder, runningProjectWarnings, type ArchiveWorkspace } from "./server/archive";
 import { cachedSource } from "./server/cache";
-import { dockerAction, dockerSources } from "./server/docker";
+import { dockerAction, dockerSources, runningComposeContainers } from "./server/docker";
 import { startSampler, summary, systemSnapshot } from "./server/system";
 
 // The client gives up on a request after 60 s. A Docker action that takes longer (a big build
 // cache prune) keeps running and is answered with this; the screen catches up when it's done.
 const ACTION_REPLY_MS = 45_000;
+
+async function allWorkspaces(paseo: PluginServerContext["paseo"]): Promise<ArchiveWorkspace[]> {
+  const all: ArchiveWorkspace[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await paseo.workspaces.list({ includeBackground: true, page: { limit: 200, cursor } });
+    all.push(...page.entries);
+    cursor = page.pageInfo.nextCursor ?? undefined;
+  } while (cursor);
+  return all;
+}
 
 export default function contribute(server: PluginServerContext) {
   const stopSampler = startSampler();
@@ -60,6 +72,17 @@ export default function contribute(server: PluginServerContext) {
     }
     await system.reload(5_000);
     return { message: `Sent ${signal} to ${pid}` };
+  });
+  // Containers outlive the worktree they were started from, and then nothing in Paseo points to them.
+  server.addHook("workspace.archive.before", async ({ workspace }) => {
+    try {
+      const folder = deletedFolder(workspace.id, await allWorkspaces(server.paseo));
+      if (!folder) return;
+      return { warnings: runningProjectWarnings(folder, await runningComposeContainers()) };
+    } catch (error) {
+      // an error here would hold up the archive, which a host without Docker shouldn't have to confirm
+      console.error("archive check failed:", error);
+    }
   });
   return () => stopSampler();
 }
