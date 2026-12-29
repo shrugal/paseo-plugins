@@ -1,11 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { usePaseo } from "@getpaseo/plugin/client";
 import { useRpc } from "../account";
-import { Modal, useToast } from "@getpaseo/plugin/client/react-native";
+import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { agentPromptRpc, type ItemRef } from "../../shared/contract";
+import { openAgent } from "../plugin-client";
 import { Button, errorText, IconButton } from "./common";
 import { timeAgo } from "./format";
 import type { Styles } from "./styles";
@@ -83,7 +84,7 @@ function AgentPicker({
             "Start an agent in Paseo once, so a new one knows which provider and model to use.",
           );
         }
-        await paseo.workspaces.ref(workspaceId).agents.create({
+        const created = await paseo.workspaces.ref(workspaceId).agents.create({
           config: {
             provider: `${template.provider}/${template.model}`,
             ...(template.modeId ? { modeId: template.modeId } : {}),
@@ -93,9 +94,11 @@ function AgentPicker({
           prompt: prompt.text,
         });
         toast.show("Started a new agent", { variant: "success" });
+        openAgent(workspaceId, created.id);
       } else {
         await paseo.agents.ref(target.id).send(prompt.text);
         toast.show(`Sent to ${target.title}`, { variant: "success" });
+        openAgent(workspaceId, target.id);
       }
       onClose();
     } catch (error) {
@@ -110,7 +113,7 @@ function AgentPicker({
       <Modal.Content>
         <Text style={styles.muted}>
           {"conflicts" in subject
-            ? "The agent merges the target branch into the source branch in its checkout, resolves the conflicts and pushes."
+            ? "The agent rebases the source branch onto the target branch, resolves the conflicts and pushes with --force-with-lease."
             : "The agent gets the link, the description, every unresolved thread and the log of each failed job."}
         </Text>
         <View style={styles.card}>

@@ -1,7 +1,7 @@
 import type { PluginCleanup } from "@getpaseo/plugin";
 import type { PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
 import { accountsRpc, authStatusRpc, clientLogRpc, listsRpc, type Lists } from "../shared/contract";
-import { onAccountsChanged, PANEL_ID } from "./plugin-client";
+import { onAccountsChanged, openExplorerPanel } from "./plugin-client";
 
 const WORKSPACE_PAGE_LIMIT = 200;
 const REFRESH_INTERVAL_MS = 60_000;
@@ -31,8 +31,8 @@ export function badgeFor(lists: Lists | null): Badge {
 
 interface WorkspaceCheckout {
   id: string;
-  projectKind: string;
-  projectRootPath: string;
+  projectKind: string | null;
+  projectRootPath: string | null;
   workspaceDirectory?: string;
 }
 
@@ -56,10 +56,10 @@ export function startHeaderButtons(client: PluginClientContext, icon: string): P
       button: {
         title: badge.title,
         icon,
-        ...(badge.label ? { label: badge.label } : {}),
+        label: badge.label,
         behavior: {
           kind: "action",
-          onPress: () => client.openPanel(PANEL_ID, { workspaceId, location: "explorer" }),
+          onPress: () => openExplorerPanel(workspaceId),
         },
       },
     });
@@ -125,15 +125,9 @@ export function startHeaderButtons(client: PluginClientContext, icon: string): P
   }
 
   function applyBadge(next: Badge): void {
-    const hadLabel = badge.label !== undefined;
     badge = next;
-    for (const [workspaceId, button] of buttons) {
-      if (hadLabel && !next.label) {
-        button.remove();
-        buttons.set(workspaceId, register(workspaceId));
-      } else {
-        button.update({ title: next.title, ...(next.label ? { label: next.label } : {}) });
-      }
+    for (const button of buttons.values()) {
+      button.update({ title: next.title, label: next.label });
     }
   }
 

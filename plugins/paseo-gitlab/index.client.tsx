@@ -1,14 +1,17 @@
 import { settingsRpc, type PluginCleanup } from "@getpaseo/plugin";
-import type { PluginClientContext, PluginWorkspacePanelContribution } from "@getpaseo/plugin/client";
+import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { watchConnection } from "./client/connection-watch";
 import { startHeaderButtons } from "./client/header-buttons";
 import {
   BOARD_PANEL_ID,
   DIFF_PANEL_ID,
-  ITEM_PANEL_ID,
+  ITEM_PANEL_IDS,
   ITEM_PANEL_PARAMS,
   notifyAccountsChanged,
   onAccountsChanged,
+  openBoard,
+  openExplorerPanel,
+  openRepository,
   PANEL_ID,
   REPO_PANEL_ID,
   SETTINGS_ID,
@@ -26,13 +29,19 @@ import { featureSettings } from "./shared/features";
 
 const ICON = "GitMerge";
 
+const itemPanel = {
+  locations: ["workspace"] as const,
+  params: ITEM_PANEL_PARAMS,
+  identity: ({ item }: { item: string }) => item,
+  Component: ItemPanel,
+};
+
 function registerExplorer(client: PluginClientContext): PluginCleanup[] {
   return [
     client.addWorkspacePanel({
       id: PANEL_ID,
       title: "GitLab",
       icon: ICON,
-      context: "workspace",
       locations: ["explorer", "workspace"],
       Component: GitLabPanel,
     }),
@@ -40,7 +49,6 @@ function registerExplorer(client: PluginClientContext): PluginCleanup[] {
       id: DIFF_PANEL_ID,
       title: "MR diff",
       icon: "FileDiff",
-      context: "workspace",
       locations: ["workspace"],
       Component: DiffPanel,
     }),
@@ -48,7 +56,6 @@ function registerExplorer(client: PluginClientContext): PluginCleanup[] {
       id: REPO_PANEL_ID,
       title: "Repository",
       icon: "FolderGit2",
-      context: "workspace",
       locations: ["workspace"],
       Component: RepositoryPanel,
     }),
@@ -56,26 +63,28 @@ function registerExplorer(client: PluginClientContext): PluginCleanup[] {
       id: BOARD_PANEL_ID,
       title: "Issue board",
       icon: "Kanban",
-      context: "workspace",
       locations: ["workspace"],
       Component: BoardPanel,
     }),
     client.addWorkspacePanel({
-      id: ITEM_PANEL_ID,
-      title: "GitLab item",
-      icon: "SquareArrowOutUpRight",
-      context: "workspace",
-      locations: ["workspace"],
-      params: ITEM_PANEL_PARAMS,
-      Component: ItemPanel,
-    } as PluginWorkspacePanelContribution),
+      id: ITEM_PANEL_IDS.issue,
+      title: "GitLab issue",
+      icon: "CircleDot",
+      ...itemPanel,
+    }),
+    client.addWorkspacePanel({
+      id: ITEM_PANEL_IDS.mr,
+      title: "Merge request",
+      icon: "GitMerge",
+      ...itemPanel,
+    }),
     client.addCommandCenterItem({
       id: "open-gitlab",
       title: "Open GitLab",
       icon: ICON,
       keywords: ["gitlab", "merge request", "mr", "issue", "review"],
       context: "workspace",
-      onSelect: (context) => context.openPanel(PANEL_ID, { location: "explorer" }),
+      onSelect: (context) => openExplorerPanel(context.workspace.id),
     }),
     client.addCommandCenterItem({
       id: "open-gitlab-repository",
@@ -83,7 +92,7 @@ function registerExplorer(client: PluginClientContext): PluginCleanup[] {
       icon: "FolderGit2",
       keywords: ["gitlab", "repository", "files", "branches", "commits"],
       context: "workspace",
-      onSelect: (context) => context.openPanel(REPO_PANEL_ID, { location: "workspace" }),
+      onSelect: (context) => openRepository(context.workspace.id),
     }),
     client.addCommandCenterItem({
       id: "open-gitlab-board",
@@ -91,7 +100,7 @@ function registerExplorer(client: PluginClientContext): PluginCleanup[] {
       icon: "Kanban",
       keywords: ["gitlab", "board", "issues", "kanban", "todo"],
       context: "workspace",
-      onSelect: (context) => context.openPanel(BOARD_PANEL_ID, { location: "workspace" }),
+      onSelect: (context) => openBoard(context.workspace.id),
     }),
     startHeaderButtons(client, ICON),
     client.addAttachmentSource({

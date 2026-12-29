@@ -7,7 +7,12 @@ import { accountsRpc } from "../shared/contract";
 
 const HOST = "https://gitlab.example.com";
 
-type Workspace = { id: string; projectKind: string; projectRootPath: string; workspaceDirectory?: string };
+type Workspace = {
+  id: string;
+  projectKind: string | null;
+  projectRootPath: string | null;
+  workspaceDirectory?: string;
+};
 type Update = { kind: "upsert"; workspace: Workspace } | { kind: "remove"; id: string };
 
 function fakeClient(workspaces: Workspace[], gitlabDirectories: Set<string>) {
@@ -30,7 +35,6 @@ function fakeClient(workspaces: Workspace[], gitlabDirectories: Set<string>) {
       shown.add(workspaceId);
       return { update() {}, remove: () => shown.delete(workspaceId) };
     },
-    openPanel() {},
     paseo: {
       workspaces: {
         subscribe: (handler: (update: Update) => void) => {
@@ -59,6 +63,7 @@ describe("GitLab header button", () => {
       "/wt",
     );
     assert.equal(checkoutDirectory({ id: "c", projectKind: "non_git", projectRootPath: "/notes" }), null);
+    assert.equal(checkoutDirectory({ id: "d", projectKind: null, projectRootPath: null }), null);
   });
 
   it("appears only in workspaces whose origin is a connected GitLab, and follows account changes", async () => {

@@ -1,91 +1,33 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import React, { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import { Text, View } from "react-native";
 import { authStatusRpc, detailRpc, type ItemRef, type Job, type PipelineRef } from "../../shared/contract";
 import { AccountScope, useRpc } from "../account";
-import { activateItemTab, closeItemTab, tabKey, useItemTabs, type ItemTab } from "../item-tabs";
-import { openDiff } from "../plugin-client";
+import { itemFromKey } from "../item-key";
+import { closeTab, openDiff, type ITEM_PANEL_PARAMS } from "../plugin-client";
 import { Centered, HostContext } from "./common";
 import { ItemDetail, type Ui } from "./detail";
 import { shortReference } from "./format";
 import { JobLogView, PipelineView } from "./pipeline";
 import { detailKey, STATUS_KEY } from "./queries";
 import { useStyles } from "./styles";
+import type { z } from "zod";
+
+type ItemPanelProps = PluginWorkspacePanelProps<z.output<typeof ITEM_PANEL_PARAMS>>;
 
 type Screen =
   | { kind: "pipeline"; ref: PipelineRef }
   | { kind: "job"; projectPath: string; job: Job; pipelineIid: string | null };
 
+const NO_ITEM: ItemRef = { kind: "issue", projectPath: "", iid: "" };
 const TAB_WIDTH = { maxWidth: 1100, width: "100%", alignSelf: "center" } as const;
 
-function TabTitle({
-  tab,
-  active,
-  onPress,
-  onClose,
-  ui,
-}: {
-  tab: ItemTab;
-  active: boolean;
-  onPress: () => void;
-  onClose: () => void;
-  ui: Ui;
-}) {
-  const { styles, theme } = ui;
-  const readDetail = useRpc(detailRpc);
-  const detail = useQuery({
-    queryKey: detailKey(tab.ref),
-    queryFn: () => readDetail(tab.ref),
-    staleTime: 60_000,
-  });
-  const title = detail.data?.title ?? tab.title ?? `${tab.ref.kind === "mr" ? "!" : "#"}${tab.ref.iid}`;
-  return (
-    <Pressable
-      accessibilityRole="tab"
-      accessibilityState={{ selected: active }}
-      accessibilityLabel={title}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.row,
-        {
-          gap: 6,
-          maxWidth: 260,
-          paddingLeft: 10,
-          paddingRight: 4,
-          paddingVertical: 6,
-          borderRadius: 6,
-          backgroundColor: active ? theme.colors.surface2 : "transparent",
-        },
-        pressed ? { opacity: 0.8 } : null,
-      ]}
-    >
-      <Icon
-        name={tab.ref.kind === "mr" ? "GitMerge" : "CircleDot"}
-        size={13}
-        color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
-      />
-      <Text
-        style={[
-          styles.small,
-          { color: active ? theme.colors.foreground : theme.colors.foregroundMuted, flexShrink: 1 },
-        ]}
-        numberOfLines={1}
-      >
-        {detail.data ? `${shortReference(detail.data.reference)} ${title}` : title}
-      </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Close ${title}`}
-        onPress={onClose}
-        hitSlop={6}
-        style={{ padding: 2 }}
-      >
-        <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
-      </Pressable>
-    </Pressable>
-  );
+export function tabTitle(ref: ItemRef, detail: { reference: string; title: string } | undefined): string {
+  return detail
+    ? `${shortReference(detail.reference)} ${detail.title}`
+    : `${ref.kind === "mr" ? "!" : "#"}${ref.iid}`;
 }
 
 function TabBody({ itemRef, onClose, ui }: { itemRef: ItemRef; onClose: () => void; ui: Ui }) {
@@ -132,14 +74,24 @@ function TabBody({ itemRef, onClose, ui }: { itemRef: ItemRef; onClose: () => vo
   );
 }
 
-function ItemPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
+function ItemPanelContent({ theme, workspaceId, params, tab }: ItemPanelProps) {
   const styles = useStyles(theme);
   const readStatus = useRpc(authStatusRpc);
+  const readDetail = useRpc(detailRpc);
   const status = useQuery({ queryKey: STATUS_KEY, queryFn: () => readStatus({}), staleTime: 5 * 60_000 });
-  const { tabs, active } = useItemTabs(workspaceId);
+  const connected = status.data?.connected === true;
+  const itemRef = itemFromKey(params.item);
+  const detail = useQuery({
+    queryKey: detailKey(itemRef ?? NO_ITEM),
+    queryFn: () => readDetail(itemRef ?? NO_ITEM),
+    enabled: connected && itemRef !== null,
+    staleTime: 60_000,
+  });
+  const { setTitle } = tab;
+  const title = itemRef ? tabTitle(itemRef, detail.data) : null;
+  useEffect(() => setTitle(title), [setTitle, title]);
   const host = status.data?.connected ? status.data.host : "";
   const ui: Ui = { theme, styles, host, workspaceId };
-  const current = tabs.find((tab) => tabKey(tab.ref) === active) ?? tabs[tabs.length - 1] ?? null;
 
   let body: React.ReactNode;
   if (status.isPending) {
@@ -148,62 +100,29 @@ function ItemPanelContent({ theme, workspaceId }: PluginWorkspacePanelProps) {
         <Text style={styles.muted}>Connecting to GitLab…</Text>
       </Centered>
     );
-  } else if (!status.data?.connected) {
+  } else if (!connected) {
     body = (
       <Centered styles={styles}>
         <Text style={styles.muted}>Connect GitLab in Settings → GitLab first.</Text>
       </Centered>
     );
-  } else if (!current) {
+  } else if (!itemRef) {
     body = (
       <Centered styles={styles}>
-        <Text style={[styles.muted, { textAlign: "center" }]}>
-          Open an issue or a merge request with the tab icon in its header, in the GitLab panel or on the
-          board.
-        </Text>
+        <Text style={styles.muted}>This tab does not name an issue or a merge request.</Text>
       </Centered>
     );
   } else {
-    body = (
-      <TabBody
-        key={tabKey(current.ref)}
-        itemRef={current.ref}
-        onClose={() => closeItemTab(workspaceId, tabKey(current.ref))}
-        ui={ui}
-      />
-    );
+    body = <TabBody itemRef={itemRef} onClose={() => closeTab(workspaceId, tab.id)} ui={ui} />;
   }
   return (
     <HostContext.Provider value={host}>
-      <View style={styles.screen}>
-        {tabs.length > 0 && status.data?.connected ? (
-          <ScrollView
-            horizontal
-            style={{ flexGrow: 0, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}
-            contentContainerStyle={{ gap: 4, paddingHorizontal: 8, paddingVertical: 6 }}
-          >
-            {tabs.map((tab) => {
-              const key = tabKey(tab.ref);
-              return (
-                <TabTitle
-                  key={key}
-                  tab={tab}
-                  active={key === tabKey(current?.ref ?? tab.ref) && current !== null}
-                  onPress={() => activateItemTab(workspaceId, key)}
-                  onClose={() => closeItemTab(workspaceId, key)}
-                  ui={ui}
-                />
-              );
-            })}
-          </ScrollView>
-        ) : null}
-        {body}
-      </View>
+      <View style={styles.screen}>{body}</View>
     </HostContext.Provider>
   );
 }
 
-export function ItemPanel(props: PluginWorkspacePanelProps) {
+export function ItemPanel(props: ItemPanelProps) {
   return (
     <AccountScope workspaceId={props.workspaceId}>
       <ItemPanelContent {...props} />

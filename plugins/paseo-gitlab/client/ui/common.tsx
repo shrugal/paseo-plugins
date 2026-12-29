@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Modal } from "@getpaseo/plugin/client/react-native";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import React, { createContext, useContext, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 import type { Label, Person } from "../../shared/contract";

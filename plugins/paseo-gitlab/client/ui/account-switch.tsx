@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Modal } from "@getpaseo/plugin/client/react-native";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { chooseAccount, useAccount } from "../account";

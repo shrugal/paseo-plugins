@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { useRpc } from "../account";
-import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/react-native";
+import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { Fragment, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView as NativeScrollView, Text, View } from "react-native";

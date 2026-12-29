@@ -1,4 +1,9 @@
 const REFRESH_INTERVAL_MS = 60_000;
+const ACCESS_DENIED = "access_denied";
+
+function isAccessDenied(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === ACCESS_DENIED;
+}
 
 export interface ConnectionWatch {
   refresh(options?: { announce?: boolean }): Promise<void>;
@@ -23,7 +28,14 @@ export function watchConnection({
     let hosts: string[];
     try {
       hosts = await readHosts();
-    } catch {
+    } catch (error) {
+      if (isAccessDenied(error)) {
+        if (!stopped) {
+          known = null;
+          onConnected(false);
+        }
+        return;
+      }
       if (known === null && !assumed && !stopped) {
         assumed = true;
         onConnected(true);

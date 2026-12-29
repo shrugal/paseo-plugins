@@ -1,10 +1,11 @@
 import { usePaseo } from "@getpaseo/plugin/client";
 import { useRpc } from "../account";
-import { Modal, TextInput, useToast } from "@getpaseo/plugin/client/react-native";
+import { Modal, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { addCodeCommentRpc, addDraftRpc, submitReviewRpc, type Detail } from "../../shared/contract";
+import { openAgent } from "../plugin-client";
 import { removePendingComments, type PendingComment } from "../review-store";
 import { markReviewed } from "../viewed-store";
 import { rangeLabel, reviewMessage } from "./code-comment";
@@ -144,6 +145,9 @@ export function SubmitReview({
       markReviewed(reviewId);
       setSummary("");
       onClose();
+      if (target === "agent" && chosenAgent) {
+        openAgent(workspaceId, chosenAgent);
+      }
     } catch (error) {
       toast.error(errorText(error));
     } finally {

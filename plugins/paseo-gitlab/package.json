@@ -37,6 +37,9 @@
     "start": "node ./bin/gitlab.js",
     "mcp": "node ./bin/gitlab.js mcp"
   },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.23.0"
+  },
   "main": "server/router/index.js",
   "keywords": [
     "gitlab",

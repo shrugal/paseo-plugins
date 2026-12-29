@@ -48,6 +48,33 @@ describe("connection watch", () => {
     }
   });
 
+  it("hides the panels when the host refuses the account check, and shows them once it is allowed", async () => {
+    let denied = true;
+    const connected: boolean[] = [];
+    const watch = watchConnection({
+      readHosts: async () => {
+        if (denied) {
+          throw Object.assign(new Error("Access denied"), { code: "access_denied" });
+        }
+        return ["https://gitlab.example.com"];
+      },
+      onConnected: (next) => connected.push(next),
+      onHostsChanged: () => {},
+    });
+    try {
+      await settle();
+      assert.deepEqual(connected, [false]);
+      denied = false;
+      await watch.refresh();
+      assert.deepEqual(connected, [false, true]);
+      denied = true;
+      await watch.refresh();
+      assert.deepEqual(connected, [false, true, false]);
+    } finally {
+      watch.stop();
+    }
+  });
+
   it("shows the panels when the account check fails before any answer", async () => {
     const connected: boolean[] = [];
     const watch = watchConnection({

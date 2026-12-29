@@ -3,7 +3,7 @@ import { useRpc } from "../account";
 import { openLocalFile } from "../plugin-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { Fragment, useEffect, useMemo, useState } from "react";
-import { Icon, useToast } from "@getpaseo/plugin/client/react-native";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import {
   addCodeCommentRpc,
