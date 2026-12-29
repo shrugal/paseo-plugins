@@ -32,10 +32,10 @@
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./test/loader.mjs --test \"test/*.test.ts\""
   },
   "dependencies": {
-    "@getpaseo/highlight": "0.20.1"
+    "@getpaseo/highlight": "0.23.0"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.20.1",
-    "@getpaseo/plugin": "0.20.1"
+    "@getpaseo/client": "0.23.0",
+    "@getpaseo/plugin": "0.23.0"
   }
 }

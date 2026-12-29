@@ -1,7 +1,7 @@
 # File search
 
 File search adds a **Search** tab to the Explorer that searches the text of the workspace's files.
-Results stream in as they are found, grouped by file and colored like Paseo's editor. Selecting a
+Results stream in as they are found, grouped by file and colored like Paseo's diffs. Selecting a
 result opens the file in Paseo's own file tab at that line.
 
 ## Searching
@@ -54,9 +54,10 @@ out ignored and binary files. A folder that is not a Git repository is searched 
 `.gitignore` files still apply. Regular expressions use Git's Perl-compatible engine where Git has
 one, otherwise its extended regex syntax.
 
-Syntax colors come from Paseo's own highlighter, `@getpaseo/highlight`. The daemon parses each file
-whole, for the results on screen only, so a line inside a comment, a string or a PHP block gets the
-color it has in the editor. The colors follow the syntax theme in Settings → Appearance, read from the
+Syntax colors come from `@getpaseo/highlight`, the highlighter of Paseo's diffs and code blocks. The
+daemon parses each file whole, for the results on screen only, so a line inside a comment, a string or
+a PHP block gets the color it has in a diff. Paseo's editor uses another highlighter, so some words have
+a different color there. The colors follow the syntax theme in Settings → Appearance, read from the
 settings Paseo keeps in the web and desktop apps; phones use Paseo's default theme.
 
 ## Setup

@@ -38,7 +38,7 @@ const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resol
 
 /**
  * The file's lines as tokens, parsed whole so a line inside a comment, a string or PHP code is
- * colored as the editor colors it. Null for a large file or one the parser gives up on.
+ * colored as Paseo's diffs color it. Null for a large file or one the parser gives up on.
  */
 async function parse(file: string, name: string): Promise<HighlightToken[][] | null> {
   const info = await stat(file);
