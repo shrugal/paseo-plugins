@@ -1,14 +1,16 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { readFile, realpath } from 'node:fs/promises';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timers';
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, ResponseError, ErrorCodes } from 'vscode-jsonrpc/node';
+import { spawnProcess, terminateProcess } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { buffer, point, range, type Target, positionOffset, diagnostic, type Inspection, type RenameResult, type ShownLine, type SymbolsResult, type WorkspaceSymbolsResult } from '../shared/contracts.ts';
 import { hasWorkspaceConfig, readConfig, selectServer, CONFIG_FILE, LOCAL_FILE, type Profile, type ScopedServer } from './config.ts';
-import { extname } from 'node:path';
+import { existsSync } from 'node:fs';
+import { extname, resolve } from 'node:path';
 import { hoverContent, signatureInfo } from './details.ts';
-import { contained, checkedText } from './files.ts';
+import { contained, checkedText, documentUri } from './files.ts';
 import { renameFiles } from './rename.ts';
 import { outlineSymbols, rankMatches, workspaceMatches, MAX_MATCHES } from './symbols.ts';
 
@@ -82,6 +84,13 @@ export async function targets(root: string, value: unknown) {
   return { targets: results, omitted };
 }
 
+// On Windows cmd.exe cannot run a path such as ./node_modules/.bin/server, and only a name on PATH gets its .cmd found.
+function executable(command: string, root: string) {
+  if (process.platform !== 'win32' || !/[\\/]/.test(command)) return command;
+  const path = resolve(root, command);
+  return existsSync(`${path}.cmd`) ? `${path}.cmd` : path;
+}
+
 // A server that reports no work-done progress gets this long after it starts to read the workspace.
 const QUIET_START = 5000;
 class Session {
@@ -114,7 +123,8 @@ class Session {
     // A flag rather than a clock check, since a timer can fire a millisecond early.
     this.quiet = setTimeout(() => { this.quietOver = true; changed(); }, QUIET_START); this.quiet.unref?.();
     const root = config.root;
-    this.child = spawn(config.command, config.args, { cwd: root, stdio: 'pipe', shell: false, detached: process.platform !== 'win32' });
+    // On Windows this also starts the .cmd scripts that npm installs, which a plain spawn cannot.
+    this.child = spawnProcess(executable(config.command, root), config.args, { cwd: root, stdio: 'pipe', detached: process.platform !== 'win32' });
     this.connection = createMessageConnection(new StreamMessageReader(this.child.stdout), new StreamMessageWriter(this.child.stdin));
     this.failure = new Promise((_, reject) => { this.reject = reject; });
     void this.failure.catch(() => {});
@@ -138,7 +148,8 @@ class Session {
     });
     this.connection.onNotification('textDocument/publishDiagnostics', (params: unknown) => {
       const report = z.object({ uri: z.string(), version: z.number().int().optional(), diagnostics: z.array(diagnostic).max(1000) }).safeParse(params);
-      if (report.success && this.documents.has(report.data.uri)) this.diagnostics.set(report.data.uri, { version: report.data.version, items: report.data.diagnostics });
+      const uri = report.success ? documentUri(report.data.uri) : '';
+      if (report.success && this.documents.has(uri)) this.diagnostics.set(uri, { version: report.data.version, items: report.data.diagnostics });
     });
     this.connection.onRequest((method, params: unknown) => {
       if (method === 'workspace/configuration') return z.object({ items: z.array(z.object({ section: z.string().optional() }).passthrough()) }).parse(params).items.map(item => configurationSection(config.settings, item.section));
@@ -250,12 +261,11 @@ class Session {
       this.reject(new Error('Editor language session stopped.'));
       this.connection.dispose();
       const pid = this.child.pid;
+      // Windows has no process groups; this ends the server and everything it started.
+      if (process.platform === 'win32') { await terminateProcess(this.child); return; }
       const signal = (force: boolean) => {
         if (!pid) return;
-        try {
-          if (process.platform === 'win32') this.child.kill(force ? 'SIGKILL' : 'SIGTERM');
-          else process.kill(-pid, force ? 'SIGKILL' : 'SIGTERM');
-        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+        try { process.kill(-pid, force ? 'SIGKILL' : 'SIGTERM'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
       };
       signal(false);
       // Await the group kill even if its parent exits first: language servers can spawn children.

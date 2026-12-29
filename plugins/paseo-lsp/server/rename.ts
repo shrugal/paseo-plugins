@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { range, positionOffset, type RenameResult } from '../shared/contracts.ts';
-import { contained, checkedText } from './files.ts';
+import { contained, checkedText, documentUri } from './files.ts';
 
 const edit = z.object({ range, newText: z.string().max(2 * 1024 * 1024) }).strict();
 const workspaceEdit = z.object({
@@ -22,7 +22,7 @@ export async function renameFiles(root: string, value: unknown, buffers: { absol
     const file = await contained(root, fileURLToPath(textDocument.uri));
     if (seen.has(file.absolute)) throw new Error('Duplicate rename target.');
     seen.add(file.absolute);
-    if (textDocument.version !== null && documents.get(textDocument.uri)?.version !== textDocument.version) throw new Error('Rename document version changed.');
+    if (textDocument.version !== null && documents.get(documentUri(textDocument.uri))?.version !== textDocument.version) throw new Error('Rename document version changed.');
     const text = checkedText(buffers.find(buffer => buffer.absolute === file.absolute)?.text ?? await readFile(file.absolute, 'utf8'));
     total += Buffer.byteLength(text) + edits.reduce((sum, edit) => sum + Buffer.byteLength(checkedText(edit.newText)), 0);
     if (total > 8 * 1024 * 1024) throw new Error('Rename exceeds the 8 MiB limit.');

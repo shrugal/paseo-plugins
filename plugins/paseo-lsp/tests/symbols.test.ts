@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { Languages } from '../server/languages.ts';
@@ -32,15 +32,16 @@ test('document symbols become one list in source order with depths', () => {
   assert.deepEqual(tree.symbols.map(symbol => [symbol.name, symbol.depth, symbol.kind, symbol.detail]), [['Greeter', 0, 5, 'class'], ['greeting', 1, 13, undefined], ['greet', 1, 6, undefined], ['greet', 0, 12, undefined]]);
   assert.deepEqual(tree.symbols[0].selection, at(0, 13, 0, 20));
   // Flat lists nest by range, keep only this file and select only each symbol's start.
-  const uri = pathToFileURL('/w/a.py').href;
-  const flat = outlineSymbols('/w/a.py', [
+  const file = resolve('/w/a.py'), uri = pathToFileURL(file).href;
+  const flat = outlineSymbols(file, [
     { name: 'greet', kind: 12, location: { uri, range: at(4, 0, 5, 15) } },
     { name: 'Greeter', kind: 5, location: { uri, range: at(0, 0, 2, 19) } },
     { name: 'method', kind: 6, containerName: 'Greeter', location: { uri, range: at(1, 4, 2, 19) } },
-    { name: 'elsewhere', kind: 12, location: { uri: pathToFileURL('/w/b.py').href, range: at(0, 0) } },
+    { name: 'elsewhere', kind: 12, location: { uri: pathToFileURL(resolve('/w/b.py')).href, range: at(0, 0) } },
   ]);
   assert.deepEqual(flat.symbols.map(symbol => [symbol.name, symbol.depth]), [['Greeter', 0], ['method', 1], ['greet', 0]]);
   assert.deepEqual(flat.symbols[1].selection, at(1, 4, 1, 4));
+  if (process.platform === 'win32') assert.equal(outlineSymbols(file, [{ name: 'greet', kind: 12, location: { uri: uri.replace(/^file:\/\/\/(\w):/, (_, drive) => `file:///${drive.toLowerCase()}%3A`), range: at(4, 0) } }]).symbols.length, 1, 'servers write drive letters their own way');
   assert.deepEqual(outlineSymbols('/w/a.py', null), { symbols: [], omitted: 0 });
   const many = outlineSymbols('/w/a.py', Array.from({ length: 5002 }, (_, index) => ({ name: `s${index}`, kind: 13, range: at(index, 0), selectionRange: at(index, 0) })));
   assert.deepEqual([many.symbols.length, many.omitted], [5000, 2]);

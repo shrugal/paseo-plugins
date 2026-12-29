@@ -1,7 +1,7 @@
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { range, type OutlineSymbol, type SymbolMatch } from '../shared/contracts.ts';
-import { contained } from './files.ts';
+import { contained, documentUri } from './files.ts';
 
 type Range = z.output<typeof range>;
 type Point = Range['start'];
@@ -14,7 +14,7 @@ const information = z.object({ name, kind, containerName: z.string().nullish(), 
 const before = (a: Point, b: Point) => a.line - b.line || a.character - b.character;
 const contains = (outer: Range, inner: Range) => before(outer.start, inner.start) <= 0 && before(inner.end, outer.end) <= 0;
 const collapsed = (point: Point): Range => ({ start: point, end: point });
-function samePath(uri: string, absolute: string) { try { return uri.startsWith('file:') && fileURLToPath(uri) === absolute; } catch { return false; } }
+function samePath(uri: string, absolute: string) { return documentUri(uri) === pathToFileURL(absolute).href; }
 
 // Servers answer with a DocumentSymbol tree or a flat SymbolInformation list. Both become one list in source order,
 // where a symbol's children follow it with a greater depth. A flat list is nested by range. Its range often covers the

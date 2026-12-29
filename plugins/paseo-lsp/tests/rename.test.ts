@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { Languages } from '../server/languages.ts';
@@ -36,19 +38,20 @@ test('rename diff shows all edits with original lines and replacement text', () 
 });
 
 test('rename rejects external, overlapping, resource-operation and version-mismatched edits', async () => {
-  const root = await mkdtemp('/tmp/paseo-rename-validation-');
+  const root = await mkdtemp(join(tmpdir(), 'paseo-rename-validation-')), outside = await mkdtemp(join(tmpdir(), 'paseo-rename-outside-'));
   try {
+    await writeFile(outside + '/b.ts', 'greet()');
     await writeFile(root + '/a.ts', 'greet()');
     const uri = pathToFileURL(root + '/a.ts').href, edit = { range, newText: 'hello' };
     await assert.rejects(renameFiles(root, { changes: { [uri]: [edit, edit] } }, [], new Map()), /overlapping/);
-    await assert.rejects(renameFiles(root, { changes: { [pathToFileURL('/etc/hosts').href]: [edit] } }, [], new Map()), /inside/);
+    await assert.rejects(renameFiles(root, { changes: { [pathToFileURL(outside + '/b.ts').href]: [edit] } }, [], new Map()), /inside/);
     await assert.rejects(renameFiles(root, { documentChanges: [{ kind: 'delete', uri }] }, [], new Map()));
     await assert.rejects(renameFiles(root, { documentChanges: [{ textDocument: { uri, version: 2 }, edits: [edit] }] }, [], new Map([[uri, { version: 1 }]])), /version/);
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
 });
 
 for (const python of [false, true]) test(`real ${python ? 'Python' : 'TypeScript'} rename includes unsaved cross-file references`, async () => {
-  const root = await mkdtemp('/tmp/paseo-rename-language-');
+  const root = await mkdtemp(join(tmpdir(), 'paseo-rename-language-'));
   const languages = new Languages();
   const ext = python ? 'py' : 'ts';
   const buffers = [
