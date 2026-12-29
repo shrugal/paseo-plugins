@@ -11,6 +11,7 @@ import {
   type HighlightSpan,
   type Token,
 } from "../client/ui/highlight";
+import { parserFrom, type HostHighlightEngine, type HostToken } from "../client/ui/host-parser";
 import { metroModuleIds } from "../client/ui/metro";
 
 const kinds = (text: string, language: string | null, inBlock = false) =>
@@ -172,6 +173,44 @@ describe("highlightDiff", () => {
     assert.equal(tokens[1]![0]!.kind, "comment", "removed lines keep their own tokens");
     assert.equal(tokens[2]![0]!.kind, "string", "line 1 matches the file");
     assert.equal(tokens[3]![0]!.kind, "keyword", "line 2 of the file has other text");
+  });
+});
+
+describe("parserFrom", () => {
+  const engine = (lines: HostToken[][]): HostHighlightEngine => ({
+    isLanguageSupported: (path) => path.endsWith(".ts"),
+    highlightCode: () => lines,
+  });
+
+  it("turns the tokens of Paseo's highlighter into spans across lines", () => {
+    const parse = parserFrom(
+      engine([
+        [
+          { text: "const", style: "keyword" },
+          { text: " a = ", style: null },
+          { text: "1", style: "number" },
+        ],
+        [],
+        [{ text: "// done", style: "comment" }],
+      ]),
+    );
+    const text = "const a = 1\n\n// done";
+    const spans = parse(text, "a.ts");
+    assert.deepEqual(
+      spans?.map(({ from, to, classes }) => [text.slice(from, to), classes]),
+      [
+        ["const", "keyword"],
+        ["1", "number"],
+        ["// done", "comment"],
+      ],
+    );
+  });
+
+  it("leaves unknown languages, mismatched text and failures to the line tokenizer", () => {
+    assert.equal(parserFrom(engine([]))("x", "BUILD"), null);
+    assert.equal(parserFrom(engine([[{ text: "other", style: null }]]))("x", "a.ts"), null);
+    const broken = { ...engine([]), highlightCode: () => assert.fail("engine error") };
+    assert.equal(parserFrom(broken)("x", "a.ts"), null);
   });
 });
 
