@@ -6,10 +6,10 @@ import { kindFilter } from './kind-filter.ts';
 import { nameRange, type SymbolTarget } from './symbol-match.ts';
 import { setRenamePreview } from './rename-preview.ts';
 import type { EditorApi, Target } from '../shared/contracts.ts';
-import { setResults, clearResults, getHistory, setHistory, appendHistory } from './results.ts';
+import { setResults, clearResults, getHistory, setHistory, appendHistory, type Visit } from './results.ts';
 import { nativePane, type Pane } from './pane.ts';
-import { surfaceAt, workspaceBuffers } from './diff.ts';
-import { diffPoint, wordAt, type DiffPoint } from './diff-layout.ts';
+import { diffSurfaces, surfaceAt, workspaceBuffers } from './diff.ts';
+import { diffPoint, diffSpot, foldedOver, wordAt, type DiffPoint, type DiffSurface } from './diff-layout.ts';
 import { markedAt, markedPoint, markedScope, type MarkedPoint } from './marked.ts';
 
 export type Binding = { element: HTMLElement; view: EditorView; pane: Pane; path: string };
@@ -46,6 +46,8 @@ export class NativeNavigation {
   private sidePress?: number;
   // The diff has no caret, so F12 there looks up the last character clicked in it.
   private diffClicks = new WeakMap<HTMLElement, DiffPoint>();
+  // The working diff of each workspace as last seen by a jump, since Paseo removes a diff's canvas while its tab is hidden.
+  private lastDiffs = new Map<string, DiffSurface>();
   // Marked code has no caret either: F12 looks up the last character clicked in a root, or with nothing focused the
   // last one clicked anywhere.
   private markedClicks = new WeakMap<HTMLElement, MarkedPoint>();
@@ -60,6 +62,8 @@ export class NativeNavigation {
     document.addEventListener('click', this.click, true);
   }
   colors?: IntelligenceColors;
+  // Runs when a jump arrives in a diff, which has no caret to show the place.
+  arrived?: (point: DiffPoint) => void;
   update(api: EditorApi, notify: (message: string, error?: boolean) => void) { this.api = api; this.notify = notify; }
   private binding(event: Event) {
     const element = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-testid="file-source-editor"]') : null;
@@ -170,13 +174,49 @@ export class NativeNavigation {
     binding.view.dispatch({ selection: { anchor, head }, effects: scroll }); binding.view.focus();
     return binding;
   }
-  private async openTarget(pane: Pane, origin: () => Target, target: Target) {
+  // Scrolls the working diff of a jump to its target, expanding the file and showing the diff's tab as needed. False
+  // when that diff does not show the target, which then opens as a file.
+  private async showInDiff(pane: Pane, target: Target, symbol?: string) {
+    const find = () => {
+      const surfaces = diffSurfaces(this.hostId, pane.workspaceId).filter(surface => surface.working && surface.pane.target.kind === pane.target.kind);
+      const found = surfaces.find(surface => surface.root.getClientRects().length > 0) ?? surfaces[0];
+      if (found) this.lastDiffs.set(pane.workspaceId, found);
+      return found;
+    };
+    const line = target.range.start.line, start = find() ?? this.lastDiffs.get(pane.workspaceId);
+    if (!start) return false;
+    const folded = start.model.files.some(file => file.path === target.path && foldedOver(file, line)), hidden = !start.root.getClientRects().length;
+    if (folded ? !start.toggle : !diffSpot(start.model, target, symbol)) return false;
+    if (hidden && !start.pane.openTab) return false;
+    if (hidden) start.pane.openTab!(start.pane.target);
+    if (folded) start.toggle!(target.path);
+    // Showing, expanding and scrolling each lay the diff out again, so every step reads its current layout.
+    for (const end = Date.now() + (hidden ? 4000 : 2000); Date.now() < end; await new Promise(resolve => setTimeout(resolve, 25))) {
+      if (this.stopped) return false;
+      const surface = find();
+      if (!surface?.root.getClientRects().length) continue;
+      const { model, scroll, root } = surface, spot = diffSpot(model, target, symbol);
+      if (!spot) { if (model.files.some(file => file.path === target.path && file.isCollapsed)) continue; return false; }
+      // The file's header stays over the top of the diff.
+      const header = spot.file.bodyTop - spot.file.top, view = scroll.clientHeight;
+      if (spot.top < scroll.scrollTop + header || spot.top + model.lineHeight > scroll.scrollTop + view) { scroll.scrollTop = Math.max(0, spot.top - Math.max(header, view / 3)); continue; }
+      if (spot.left === undefined) continue;
+      const sideways = root.querySelector<HTMLElement>(`[data-testid="diff-file-${model.files.indexOf(spot.file)}-horizontal-scroll"]`);
+      if (sideways && (spot.left < sideways.scrollLeft || spot.left > sideways.scrollLeft + spot.width * 0.9)) sideways.scrollLeft = Math.max(0, spot.left - spot.width / 2);
+      const point: DiffPoint = { surface, file: spot.file, cell: spot.cell, path: target.path, line, character: spot.character, over: true };
+      this.diffClicks.set(root, point); scroll.focus({ preventScroll: true }); this.arrived?.(point);
+      return true;
+    }
+    return false;
+  }
+  private async openTarget(pane: Pane, origin: () => Visit, target: Target, symbol: string) {
     if (this.stopped || this.busy) return;
     this.busy = true;
     try {
       const current = nativeEditors(this.hostId, pane.workspaceId).find(binding => binding.view.hasFocus)
         ?? nativeEditors(this.hostId, pane.workspaceId).find(binding => binding.element.getClientRects().length > 0);
-      await (current ? this.jump(current.pane, target, this.location(current)) : this.jump(pane, target, origin()));
+      const from = origin(), history = getHistory(this.hostId, pane.workspaceId), last = history?.targets[history.index];
+      await this.jump(current?.pane ?? pane, target, from.diff && last?.diff ? last : current ? this.location(current) : from, from.diff, symbol);
     } finally { this.busy = false; }
   }
   // A symbol picked in the outline or the symbol dialog opens like a definition and joins the jump history.
@@ -208,12 +248,14 @@ export class NativeNavigation {
     return { path: binding.path, range: { start: point(selection.anchor), end: point(selection.head) } };
   }
   // `origin` is where the jump starts, which history returns to; from the diff it is the file and line clicked there.
-  private async jump(pane: Pane, target: SymbolTarget, origin: Target) {
+  // A jump that a diff started stays in `diff` if it shows the target.
+  private async jump(pane: Pane, target: SymbolTarget, origin: Visit, diff?: Pane, symbol?: string) {
     if (this.stopped) return;
-    await this.destination(pane, target);
+    const stays = !!diff && await this.showInDiff(diff, target, symbol);
+    if (!stays) await this.destination(pane, target);
     if (this.stopped) return;
     const workspaceId = pane.workspaceId;
-    setHistory(this.hostId, workspaceId, appendHistory(getHistory(this.hostId, workspaceId), origin, target,
+    setHistory(this.hostId, workspaceId, appendHistory(getHistory(this.hostId, workspaceId), origin, stays ? { ...target, diff } : target,
       index => { void this.travel(pane, index); }));
   }
   private async travel(pane: Pane, index: number) {
@@ -224,7 +266,8 @@ export class NativeNavigation {
       const current = nativeEditors(this.hostId, workspaceId).find(binding => binding.view.hasFocus);
       const targets = [...history.targets];
       if (current) targets[history.index] = this.location(current);
-      await this.destination(current?.pane ?? pane, targets[index]);
+      const { diff } = targets[index];
+      if (!diff || !await this.showInDiff(diff, targets[index])) await this.destination(current?.pane ?? pane, targets[index]);
       if (!this.stopped) setHistory(this.hostId, workspaceId, { ...history, targets, index });
     } catch (error) { if (!this.stopped) this.notify(String(error), true); }
     finally { this.busy = false; }
@@ -294,12 +337,13 @@ export class NativeNavigation {
   // The diff shows the file as Git sees it; the server reads it from disk unless an editor has it open, and refuses a
   // line that no longer matches.
   async navigateDiff(point: DiffPoint, kind: 'definition' | 'references') {
+    if (point.surface.working) this.lastDiffs.set(point.surface.pane.workspaceId, point.surface);
     const { pane } = point.surface, position = { line: point.line, character: point.character };
     const word = wordAt(point.cell.content, point.character);
     await this.find({
       pane, path: point.path, position, symbol: word ? point.cell.content.slice(word.from, word.to) : '',
       input: () => ({ buffers: workspaceBuffers(this.hostId, pane.workspaceId), disk: [point.path], shown: [{ line: point.line, text: point.cell.content }] }),
-      origin: () => ({ path: point.path, range: { start: position, end: position } }), unchanged: () => true,
+      origin: () => ({ path: point.path, range: { start: position, end: position }, ...(point.surface.working ? { diff: pane } : {}) }), unchanged: () => true,
     }, kind);
   }
   // Marked code is looked up like a line of the diff. A jump opens through the Paseo pane around the code, or as a file
@@ -320,7 +364,7 @@ export class NativeNavigation {
       origin: () => ({ path: point.path, range: { start: position, end: position } }), unchanged: () => true,
     }, kind);
   }
-  private async find(source: { pane: Pane; path: string; position: Target['range']['start']; symbol: string; input(): Pick<Parameters<EditorApi['lookup']>[0], 'buffers' | 'disk' | 'shown'>; origin(): Target; unchanged(): boolean }, kind: 'definition' | 'references') {
+  private async find(source: { pane: Pane; path: string; position: Target['range']['start']; symbol: string; input(): Pick<Parameters<EditorApi['lookup']>[0], 'buffers' | 'disk' | 'shown'>; origin(): Visit; unchanged(): boolean }, kind: 'definition' | 'references') {
     if (this.stopped || this.busy) return;
     this.busy = true; const request = ++this.request;
     const { pane, path, position, symbol } = source;
@@ -330,7 +374,7 @@ export class NativeNavigation {
         title: `${kind === 'definition' ? 'Definitions' : 'References'}${symbol ? ` for “${symbol}”` : ''}`,
         source: `${path}:${position.line + 1}:${position.character + 1}`,
         status, targets,
-        open: target => { void this.openTarget(pane, source.origin, target).catch(error => { publish(String(error)); this.notify(String(error), true); }); },
+        open: target => { void this.openTarget(pane, source.origin, target, symbol).catch(error => { publish(String(error)); this.notify(String(error), true); }); },
       });
     };
     try {
@@ -341,14 +385,14 @@ export class NativeNavigation {
       if (this.stopped || request !== this.request) return;
       if (!source.unchanged()) { throw new Error('Editor changed during lookup; rerun navigation.'); }
       publish(`${response.targets.length} ${kind === 'definition' ? 'definition' : 'reference'} result(s).${response.omitted ? ` ${response.omitted} external, unavailable or excess targets omitted.` : ''}`, response.targets);
-      if (response.targets.length === 1) await this.jump(pane, response.targets[0], source.origin());
+      if (response.targets.length === 1) { const origin = source.origin(); await this.jump(pane, response.targets[0], origin, origin.diff, symbol); }
       else if (response.targets.length > 1) this.openResults(pane.workspaceId);
       else this.notify(`No ${kind === 'definition' ? 'definition' : 'references'} found.${response.omitted ? ` ${response.omitted} targets outside the workspace or unavailable.` : ''}`);
     } catch (error) { if (!this.stopped && request === this.request) { const message = error instanceof Error ? error.message : String(error); publish(message); this.notify(message, true); } }
     finally { this.busy = false; }
   }
   async dispose() {
-    this.stopped = true; this.request++; for (const cancel of [...this.pending]) cancel();
+    this.stopped = true; this.request++; this.lastDiffs.clear(); for (const cancel of [...this.pending]) cancel();
     document.removeEventListener('keydown', this.key, true); document.removeEventListener('pointerdown', this.diffPointer, true); document.removeEventListener('mousedown', this.mouse, true); document.removeEventListener('mouseup', this.mouseUp, true); document.removeEventListener('click', this.click, true);
     clearResults(this.hostId);
     await Promise.all([...this.sessions].map(workspaceId => this.api.release({ workspaceId, editorId: this.editorId }).catch(() => {})));

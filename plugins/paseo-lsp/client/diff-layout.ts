@@ -7,9 +7,9 @@ type Range = Target['range'];
 type Grapheme = { start: number; end: number; width: number };
 export type DiffCell = { type: string; content: string; reviewTarget: { newLineNumber?: number | null } | null; fragments: { start: number; end: number; top: number; graphemes: Grapheme[] }[] };
 export type DiffRow = { kind: string; top: number; height: number; reviewHeight: number; cells: (DiffCell | null)[] };
-export type DiffFile = { path: string; top: number; bottom: number; bodyTop: number; rowStart: number; rowEnd: number; gutterWidth: number; isCollapsed?: boolean };
+export type DiffFile = { path: string; top: number; bottom: number; bodyTop: number; rowStart: number; rowEnd: number; gutterWidth: number; isCollapsed?: boolean; file?: { hunks: { newStart: number; newCount: number }[] } };
 export type DiffModel = { files: DiffFile[]; rows: DiffRow[]; lineHeight: number; viewportWidth: number };
-export type DiffSurface = { root: HTMLElement; scroll: HTMLElement; content: HTMLElement; pane: Pane; model: DiffModel; offsets: Map<string, number> };
+export type DiffSurface = { root: HTMLElement; scroll: HTMLElement; content: HTMLElement; pane: Pane; model: DiffModel; offsets: Map<string, number>; working?: boolean; toggle?(path: string): void };
 // A character on a line of the new side, counted from zero in UTF-16 units as LSP counts it. `over` is false past the
 // end of the line.
 export type DiffPoint = { surface: DiffSurface; file: DiffFile; cell: DiffCell; path: string; line: number; character: number; over: boolean };
@@ -40,6 +40,26 @@ export function diffPoint(surface: DiffSurface, x: number, y: number): DiffPoint
     offset -= grapheme.width;
   }
   return { surface, file, cell, path: file.path, line, character: fragment.end, over: false };
+}
+// Whether a collapsed file would show a line once it is expanded.
+export function foldedOver(file: DiffFile, line: number) {
+  return !!file.isCollapsed && !!file.file?.hunks.some(hunk => hunk.newStart <= line + 1 && line + 1 < hunk.newStart + hunk.newCount);
+}
+// Where the new side shows a target, side by side in the right column. With a symbol, the line must have it at the
+// target, since a diff can lag behind the file. `left` is the target's distance from the start of the code.
+export function diffSpot(model: DiffModel, target: Target, symbol = '') {
+  const file = model.files.find(file => file.path === target.path), { line, character } = target.range.start;
+  if (!file || file.isCollapsed) return;
+  for (const row of model.rows.slice(file.rowStart, file.rowEnd)) {
+    if (row.kind !== 'line') continue;
+    const cell = row.cells.filter(cell => cell && newLine(cell) === line).at(-1);
+    if (!cell) continue;
+    if (character > cell.content.length || !cell.content.startsWith(symbol, character)) return;
+    // Paseo measures a row's characters only once it is near the viewport.
+    const fragment = cell.fragments.find(fragment => character < fragment.end) ?? cell.fragments.at(-1);
+    const left = fragment?.graphemes.filter(grapheme => grapheme.end <= character).reduce((sum, grapheme) => sum + grapheme.width, 0);
+    return { file, cell, line, character, top: row.top + (fragment?.top ?? 0), left, width: model.viewportWidth / row.cells.length - file.gutterWidth - CODE_INSET };
+  }
 }
 // The lines of a file's new side that the diff shows, for the server to compare with the file.
 export function shownLines(model: DiffModel, path: string): ShownLine[] {

@@ -22,6 +22,7 @@ export function diffSurface(root: Element): DiffSurface | undefined {
     const props = fiber.memoizedProps;
     if (props && Array.isArray(props.files) && object(props.displayPreferences) && object(props.mode)) break;
   }
+  const mode = fiber?.memoizedProps?.mode, toggle = fiber?.memoizedProps?.onToggleFile;
   let model: DiffModel | undefined, offsets: Map<string, number> | undefined;
   for (let hook = fiber?.memoizedState as Hook | undefined, count = 0; object(hook) && count < 200; hook = hook.next ?? undefined, count++) {
     const ref = hook.memoizedState;
@@ -29,7 +30,8 @@ export function diffSurface(root: Element): DiffSurface | undefined {
     if (!model && isModel(ref.current)) model = ref.current;
     else if (!offsets && ref.current instanceof Map) offsets = ref.current as Map<string, number>;
   }
-  return model && offsets ? { root, scroll, content, pane, model, offsets } : undefined;
+  // A commit's diff shows an old state of its files, a working diff the current one.
+  return model && offsets ? { root, scroll, content, pane, model, offsets, working: object(mode) && mode.kind === 'working', toggle: typeof toggle === 'function' ? toggle as DiffSurface['toggle'] : undefined } : undefined;
 }
 export function diffSurfaces(hostId: string, workspaceId?: string) {
   const surfaces: DiffSurface[] = [];

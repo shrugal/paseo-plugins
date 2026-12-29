@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { diffPoint, newLine, rangeBoxes, shownLines, visibleFiles, wordAt, type DiffCell, type DiffModel, type DiffRow, type DiffSurface } from '../client/diff-layout.ts';
+import { diffPoint, diffSpot, foldedOver, newLine, rangeBoxes, shownLines, visibleFiles, wordAt, type DiffCell, type DiffModel, type DiffRow, type DiffSurface } from '../client/diff-layout.ts';
 import { Languages, matchingLines } from '../server/languages.ts';
 
 // Paseo's diff model as the live app builds it: a 30 px file header, 18 px rows, 7.2 px per character.
@@ -66,6 +66,26 @@ test('range boxes follow wrapping and horizontal scroll and stop at the gutter a
   assert.deepEqual(boxes(surface([[cell('add', 'first', 1)], [cell('add', 'second', 2)]]), range(0, 3, 2, 1)), [{ left: 65.6, top: 30, width: 14.4 }, { left: 44, top: 48, width: 14.4 }]);
   assert.deepEqual(boxes(surface([[cell('add', 'abc', 1)]]), range(0, 1, 1)), [{ left: 51.2, top: 30, width: 7.2 }], 'an empty range marks one character');
   assert.deepEqual(boxes(surface([[cell('remove', 'abc', null)]]), range(0, 0, 3)), []);
+});
+
+test('a jump target is found on the new side, or in a collapsed file whose hunks cover it', () => {
+  const target = (line: number, character: number, path = 'a.ts') => ({ path, range: { start: { line, character }, end: { line, character: character + 4 } } });
+  const { model } = surface([[cell('remove', 'const old = 1;', null)], [cell('add', 'const name = 2;', 7)], [cell('context', 'use(name);', 8)]]);
+  const spot = diffSpot(model, target(6, 6), 'name');
+  assert.deepEqual(spot && [spot.cell.content, spot.top, Math.round(spot.left!)], ['const name = 2;', 30 + LINE, Math.round(6 * WIDTH)]);
+  assert.equal(diffSpot(model, target(6, 0), 'name'), undefined, 'the line must have the symbol at the target');
+  assert.equal(diffSpot(model, target(6, 40)), undefined, 'the target is past the end of the line');
+  assert.equal(diffSpot(model, target(20, 0)), undefined);
+  assert.equal(diffSpot(model, target(6, 6, 'b.ts')), undefined);
+  const wrapped = diffSpot(surface([[cell('add', 'abcdefghij', 1, 4)]]).model, target(0, 5));
+  assert.deepEqual(wrapped && [wrapped.top, Math.round(wrapped.left!)], [30 + LINE, Math.round(WIDTH)]);
+  const split = diffSpot(surface([[cell('context', 'same', 4), cell('context', 'same', 4)]]).model, target(3, 0));
+  assert.equal(split?.width, 320 - 36 - 8);
+  // Paseo leaves rows far from the viewport unmeasured.
+  assert.equal(diffSpot(surface([[{ ...cell('add', 'name', 1), fragments: [] }]]).model, target(0, 0))?.left, undefined);
+  const folded = { ...model.files[0], isCollapsed: true, file: { hunks: [{ newStart: 7, newCount: 2 }] } };
+  assert.deepEqual([5, 6, 7, 8].map(line => foldedOver(folded, line)), [false, true, true, false]);
+  assert.equal(diffSpot({ ...model, files: [folded] }, target(6, 6)), undefined);
 });
 
 test('visible files and words', () => {

@@ -38,6 +38,8 @@ test('history retains origins, deduplicates adjacent locations and replaces the 
   assert.deepEqual(history.targets, [a, d]);
   assert.equal(history.index, 1);
   assert.equal(appendHistory(history, d, d, open).targets.length, 2);
+  const pane = { serverId: 'host', workspaceId: 'one', target: { kind: 'working_diff' }, openFileInWorkspace() {} };
+  assert.equal(appendHistory(history, d, { ...d, diff: pane }, open).targets.length, 3, 'a place in a diff differs from the same place in its file');
   setHistory('history-host', 'one', history);
   assert.equal(getHistory('history-host', 'one'), history);
   assert.equal(getHistory('history-host', 'two'), undefined);

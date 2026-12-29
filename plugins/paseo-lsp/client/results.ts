@@ -1,14 +1,17 @@
 import type { Target } from '../shared/contracts.ts';
+import type { Pane } from './pane.ts';
 
 export type NavigationResults = { title: string; source?: string; status: string; targets: Target[]; open(target: Target): void };
-export type NavigationHistory = { targets: Target[]; index: number; open(index: number): void };
+// A place that a diff showed keeps the diff's pane, so that going back returns to the diff.
+export type Visit = Target & { diff?: Pane };
+export type NavigationHistory = { targets: Visit[]; index: number; open(index: number): void };
 const histories = new Map<string, NavigationHistory>();
 export function getHistory(hostId: string, workspaceId: string) { return histories.get(key(hostId, workspaceId)); }
 export function setHistory(hostId: string, workspaceId: string, value: NavigationHistory) {
   histories.set(key(hostId, workspaceId), value);
   for (const listener of listeners) listener();
 }
-export function appendHistory(history: NavigationHistory | undefined, source: Target, target: Target, open: NavigationHistory['open']): NavigationHistory {
+export function appendHistory(history: NavigationHistory | undefined, source: Visit, target: Visit, open: NavigationHistory['open']): NavigationHistory {
   const targets = history ? history.targets.slice(0, history.index + 1) : [];
   for (const entry of [source, target]) {
     if (JSON.stringify(targets.at(-1)) !== JSON.stringify(entry)) targets.push(entry);
