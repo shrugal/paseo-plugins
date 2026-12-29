@@ -12,7 +12,7 @@ paseo plugin add git:shrugal/paseo-plugins:plugins/<name>
 
 | Folder                                                       | What it does                                                           |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| [`plugins/paseo-gitlab`](plugins/paseo-gitlab)               | Mini GitLab in Paseo: explorer UI, CLI and MCP server                  |
+| [`plugins/paseo-gitlab`](plugins/paseo-gitlab)               | Mini GitLab in Paseo: explorer, reviews and agent tools                |
 | [`plugins/paseo-prompt-bubble`](plugins/paseo-prompt-bubble) | Draws your prompts with Markdown, pasted images and annotation quotes  |
 | [`plugins/paseo-plugin-sync`](plugins/paseo-plugin-sync)     | Keeps plugins and their settings in sync across linked hosts           |
 | [`plugins/paseo-lsp`](plugins/paseo-lsp)                     | Language servers in Paseo's own editor; copy of emosenkis's LSP plugin |

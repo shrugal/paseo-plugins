@@ -256,7 +256,7 @@ const TODOS = [
     action: "review_requested",
     body: "Introduce dark mode design tokens",
     createdAt: ago(3),
-    targetType: "MergeRequest",
+    targetType: "MERGEREQUEST",
     targetUrl: `${DEMO_HOST}/${PROJECT}/-/merge_requests/140`,
     author: mira,
     target: {
@@ -271,7 +271,7 @@ const TODOS = [
     action: "assigned",
     body: "Search returns stale results after an edit",
     createdAt: ago(4),
-    targetType: "Issue",
+    targetType: "ISSUE",
     targetUrl: `${DEMO_HOST}/${PROJECT}/-/issues/88`,
     author: sam,
     target: {
@@ -1281,6 +1281,9 @@ function restResponse(pathname: string, search: URLSearchParams): Response {
   }
   if (/\/jobs\/[^/]+\/trace$/.test(rest)) {
     return new Response(JOB_TRACE, { headers: { "content-type": "text/plain" } });
+  }
+  if (/^\/projects\/[^/]+\/pipelines$/.test(rest)) {
+    return okJson([{ iid: 95126 }]);
   }
   if (/^\/projects\/[^/]+$/.test(rest)) {
     return okJson({ default_branch: "main" });

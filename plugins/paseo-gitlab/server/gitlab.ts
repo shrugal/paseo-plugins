@@ -67,6 +67,30 @@ export async function graphql<T>(
   return body.data;
 }
 
+export type RestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export async function restCall(
+  connection: Connection,
+  method: RestMethod,
+  path: string,
+  body?: unknown,
+  fetchImpl: Fetch = fetch,
+): Promise<string> {
+  const sendsBody = body !== undefined && method !== "GET";
+  const response = await fetchImpl(`${connection.host}/api/v4${path}`, {
+    method,
+    headers: { ...headers(connection), ...(sendsBody ? { "Content-Type": "application/json" } : {}) },
+    body: sendsBody ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    const error = httpError(response.status);
+    throw text ? new GitLabError(`${error.message} ${text.slice(0, 500)}`, response.status) : error;
+  }
+  return text || `Done (${response.status}).`;
+}
+
 export function assertNoMutationErrors(
   payload: { errors?: string[] } | null | undefined,
   action: string,

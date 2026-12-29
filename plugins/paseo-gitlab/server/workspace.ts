@@ -92,14 +92,24 @@ export async function readCheckout(
   return { branch, projectPath: parsed.path };
 }
 
+export async function originForDirectory(
+  directory: string,
+  hosts: string[],
+  git: GitRunner = runGit,
+): Promise<{ host: string; projectPath: string } | null> {
+  if (hosts.length === 0) {
+    return null;
+  }
+  const remote = await git(directory, ["remote", "get-url", "origin"]);
+  const parsed = remote ? parseRemote(remote) : null;
+  const host = hosts.find((candidate) => new URL(candidate).hostname.toLowerCase() === parsed?.hostname);
+  return parsed && host ? { host, projectPath: parsed.path } : null;
+}
+
 export async function hostForDirectory(
   directory: string,
   hosts: string[],
   git: GitRunner = runGit,
 ): Promise<string | null> {
-  const remote = await git(directory, ["remote", "get-url", "origin"]);
-  const parsed = remote ? parseRemote(remote) : null;
-  return parsed
-    ? (hosts.find((host) => new URL(host).hostname.toLowerCase() === parsed.hostname) ?? null)
-    : null;
+  return (await originForDirectory(directory, hosts, git))?.host ?? null;
 }

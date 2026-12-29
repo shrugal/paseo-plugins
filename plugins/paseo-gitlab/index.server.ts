@@ -4,6 +4,7 @@ import type { input as ZodInput, output as ZodOutput, ZodType } from "zod";
 
 type WireInput<Value> = Value extends Uint8Array ? Uint8Array : Value;
 import { connect, defaultAuthDeps, disconnect } from "./server/auth";
+import { createAgentTools } from "./server/agent-tools";
 import { createHandlers } from "./server/handlers";
 import { withDemo } from "./server/demo";
 import { forgetGlabLogins, listAccounts } from "./server/accounts";
@@ -188,6 +189,29 @@ export default function contribute(server: PluginServerContext): PluginCleanup {
     console.error(`[gitlab client] ${message}`);
     return { ok: true as const };
   });
-  server.registerSettings(featureSettings);
+  const features = server.registerSettings(featureSettings);
+  const agentTools = createAgentTools({
+    auth: deps,
+    handlers,
+    hosts: async () => (await listAccounts()).hosts,
+    access: async () => {
+      const state = await features.read();
+      return state.status === "ready"
+        ? { read: state.values.agentTools, write: state.values.agentWrites }
+        : { read: false, write: false };
+    },
+  });
+  server.addHook("agent.open.before", async ({ request }) => {
+    if (request.purpose === "history" || !request.capabilities.tools) {
+      return;
+    }
+    try {
+      const tools = await agentTools(request.cwd);
+      return tools.length ? { ...request, tools: [...request.tools, ...tools] } : undefined;
+    } catch (error) {
+      console.error("[gitlab] Could not attach the agent tools:", error);
+      return;
+    }
+  });
   return () => {};
 }

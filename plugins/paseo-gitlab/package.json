@@ -1,7 +1,7 @@
 {
   "name": "paseo-gitlab",
   "version": "1.1.0",
-  "description": "A mini GitLab in Paseo: UI explorer plugin, CLI, and MCP server for AI agents.",
+  "description": "A mini GitLab in Paseo: explorer UI, merge request review, and GitLab tools for agents.",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -24,29 +24,19 @@
     "client/",
     "server/",
     "shared/",
-    "bin/",
     "assets/icon.png"
   ],
-  "bin": {
-    "gitlab": "./bin/gitlab.js",
-    "paseo-gitlab": "./bin/gitlab.js"
-  },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./test/loader.mjs --test \"test/*.test.ts\" \"test-node/*.test.js\"",
-    "start": "node ./bin/gitlab.js",
-    "mcp": "node ./bin/gitlab.js mcp"
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./test/loader.mjs --test \"test/*.test.ts\" \"test-node/*.test.js\""
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.23.0"
   },
-  "main": "server/router/index.js",
   "keywords": [
     "gitlab",
-    "mcp",
     "paseo",
-    "ai-agents",
-    "cli"
+    "ai-agents"
   ],
   "author": "kern0x1b"
 }

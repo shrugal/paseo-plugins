@@ -1,6 +1,5 @@
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { ACCOUNTS_KEY, refreshAccountCaches, useRpc } from "../account";
-import { useToast } from "@getpaseo/plugin/client/react-native";
 import {
   ExternalLink,
   SettingsAction,
@@ -9,6 +8,7 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
+  useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useState } from "react";
@@ -45,6 +45,20 @@ function FeatureSettings({ styles }: { styles: Styles }) {
           value={values.explorer}
           disabled={settings.saving}
           onValueChange={(explorer) => update({ ...values, explorer })}
+        />
+        <SettingsSwitch
+          label="GitLab tools for agents"
+          hint="Agents in a checkout of a connected GitLab can read its issues, merge requests, pipelines, your to-dos and the API with your login. Applies to agents the next time their session opens."
+          value={values.agentTools}
+          disabled={settings.saving}
+          onValueChange={(agentTools) => update({ ...values, agentTools })}
+        />
+        <SettingsSwitch
+          label="Let agents change GitLab"
+          hint="Adds commenting, marking to-dos as done, and every other API method. Changes are made as you."
+          value={values.agentTools && values.agentWrites}
+          disabled={settings.saving || !values.agentTools}
+          onValueChange={(agentWrites) => update({ ...values, agentWrites })}
         />
       </SettingsCard>
       {settings.saveError ? <Text style={styles.error}>{settings.saveError}</Text> : null}

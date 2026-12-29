@@ -31,6 +31,16 @@ export function unresolvedThreads(detail: Detail): Discussion[] {
   );
 }
 
+export function discussionsText(detail: Detail): string {
+  const threads = detail.discussions.filter((discussion) => discussion.notes.some((note) => !note.system));
+  return threads
+    .map((discussion, index) => {
+      const state = discussion.resolvable ? (discussion.resolved ? ", resolved" : ", unresolved") : "";
+      return `Thread ${discussion.id}${state}\n${threadText(discussion, index)}`;
+    })
+    .join("\n\n");
+}
+
 export interface FailedJobLog {
   name: string;
   stage: string;

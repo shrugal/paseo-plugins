@@ -7,6 +7,8 @@ export const featureSettings = defineSettings({
   version: 2,
   schema: z.object({
     explorer: z.boolean().default(true),
+    agentTools: z.boolean().default(true),
+    agentWrites: z.boolean().default(false),
   }),
   migrate: (values, fromVersion) => {
     const previous = (values ?? {}) as { explorer?: boolean };
