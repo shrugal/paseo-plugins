@@ -22,7 +22,8 @@ These are written in upstream's style, one commit each, so they can go back upst
   10 minutes, on request); a slow load stretches its source's wait to five times its duration, a failed one backs
   off, and the Docker section lists these queries with how long each took. The cache moved from `index.server.ts`
   to `server/cache.ts`, with tests.
-- The screen polls only while the app is in the foreground and, on desktop and web, its window has focus.
+- The screen polls only while the app is in the foreground and, on desktop and web, its window has focus. With
+  Paseo's `useActionScope` it also stops while another page is open over it.
 - The UI components come from `@getpaseo/plugin/client/ui`; `client/react-native` is its deprecated name.
 
 These changes need Paseo 0.23, so `package.json` builds against SDK 0.23.0 (upstream: 0.11.4) and
