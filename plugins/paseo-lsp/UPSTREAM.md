@@ -28,11 +28,18 @@ These are written in upstream's style, one commit each, so they can go back upst
 - Code that other plugins mark with `data-lsp-*` attributes gets hover, navigation, the Ctrl/Cmd underline and
   diagnostics, read from the DOM, and a file that no server covers or that the checkout lacks is checked every 30
   seconds instead of every second, without an error.
+- Pane lookup and completion work on Paseo 0.22 and 0.23. This ports Covered-Health's `3c07ff1` (`client/pane.ts` and
+  the pane bundle in `client/metro.ts`), and tooltip colors read 0.23's table of editor languages.
+- The caret's symbol is highlighted in editors and diffs, and jumps from a working diff stay in it when it shows the
+  target. The idea is Covered-Health's `adec59b`; the code is written for this copy's diff viewer support.
+- Windows: servers start through the SDK's `spawnProcess` and stop with `terminateProcess`, file URIs are compared in
+  one form, and the tests use no Unix paths.
 
 These stay in this copy:
 
-- The plugin is built against the Paseo 0.20 SDK and requires Paseo 0.20.0 or later, for APIs such as `copyText`,
-  the workspace layout and keyboard shortcuts. `package.json` pins `@getpaseo/plugin` and `@getpaseo/client` at 0.20.1.
+- The plugin is built against the Paseo 0.23 SDK and requires Paseo 0.20.0 or later, for APIs such as `copyText`,
+  the workspace layout and keyboard shortcuts. `package.json` pins `@getpaseo/plugin` and `@getpaseo/client` at 0.23.0.
+- Every RPC and the subscription declare `workspace.write`, so collaborators on a protected host can use the plugin.
 - An Outline tab in the Explorer that follows the focused file through Paseo's workspace layout API, with buttons to
   sort by name, filter by kind and fold to a level.
 - Go to symbol in file (Mod+Shift+O) and in the workspace (Mod+Alt+O), as Paseo 0.20 actions with keys users can
@@ -61,11 +68,24 @@ them in each workspace's `.paseo/lsp.json`.
 
 ## Merging upstream changes
 
-Upstream is the `upstream-lsp` remote. On a fresh clone, add it once:
+Upstream is the `upstream-lsp` remote, and `upstream-lsp-origin` is the repository it was forked from, where fixes can
+land first. On a fresh clone, add both once:
 
 ```bash
 git remote add upstream-lsp https://github.com/emosenkis/paseo-plugins.git
+git remote add upstream-lsp-origin https://github.com/Covered-Health/paseo-plugins.git
+git config remote.upstream-lsp-origin.tagOpt --no-tags
 ```
+
+Covered-Health's plugin has its own diff support (`client/diff.ts`, `client/diff-point.ts`), which conflicts with this
+copy's, so port its changes by hand instead of merging. These show what is new since the last one ported, `3c07ff1`:
+
+```bash
+git fetch upstream-lsp-origin
+git log -p 3c07ff1..upstream-lsp-origin/main -- plugins/lsp
+```
+
+The fork can be merged.
 
 Upstream keeps the plugin in `plugins/lsp` of a larger repository, so split that folder out first, then merge it:
 
