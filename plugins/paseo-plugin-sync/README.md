@@ -24,7 +24,7 @@ the newest change winning. See [OVERVIEW.md](OVERVIEW.md) for what it does and i
 | `shared/errors.ts`    | Strips request details from error messages                                                      |
 | `shared/settings.ts`  | The plugin's own host settings                                                                  |
 | `client/settings.tsx` | Settings screen: sync switches, plugins, exclusions and activity                                |
-| `client/sources.tsx`  | A plugin's source and the switch to a folder, and an uninstall that is not sent yet             |
+| `client/sources.tsx`  | A plugin's source, the switch to a folder, and an uninstall that is not sent yet                |
 | `client/hosts.tsx`    | Hosts: one card per host in either direction, rename, connect or not, remove, add, pairing link |
 | `client/styles.ts`    | Shared styles and small formatting helpers                                                      |
 

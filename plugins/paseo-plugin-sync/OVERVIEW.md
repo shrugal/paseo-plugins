@@ -64,13 +64,13 @@ stay as they are. Inbound hosts show their sync state and are renamed or removed
 
 ## Switching a plugin's source
 
-Each installed plugin shows its **Source** under **Plugins**. To work on a plugin, or try a version that is
-not published:
+**Plugins** lists each plugin with its sync switch and where it is installed from. The gear button opens its
+details, and **Cancel** closes them. To work on a plugin, or try a version that is not published, open its details:
 
-- **Use local folder…** runs the plugin from a folder on this host. Nothing is uninstalled: its settings stay,
+- Enter a folder and choose **Use folder**. This runs the plugin from a folder on this host. Nothing is uninstalled: its settings stay,
   the downloaded version stays on disk, and the other hosts keep theirs. The folder must hold the same plugin.
-  If its version does not start, the old one comes back. The folder is remembered for the next time, and
-  **Change folder…** moves on to another one, for example another worktree.
+  If its version does not start, the old one comes back. The folder is remembered for the next time, and you
+  can move on to another one the same way, for example another worktree.
 - **Use synced version** leaves the folder and takes the version and settings the other hosts sync. Changes made
   to synced settings while the plugin ran from the folder are replaced. For a plugin that was first installed
   from a folder, this uninstalls it and installs the synced version. For a plugin that does not sync here, the
@@ -96,7 +96,7 @@ this host then. Until the minute is over, the plugin's entry offers:
   Turned back on, the plugin takes the version the other hosts sync. If no other host syncs it, because
   it is off everywhere, this host's version is sent instead. A plugin that was uninstalled here while
   off is installed again either way.
-- Turn off **All settings** under a plugin to sync only the plugin itself: whether it is installed, its
+- Turn off **All settings** in a plugin's details to sync only the plugin itself: whether it is installed, its
   version and whether it is on. Its settings stay as they are on this host, including settings it saves
   later.
 - With **All settings** on, turn off a single settings group to keep only that one different on this

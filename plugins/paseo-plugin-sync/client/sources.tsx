@@ -1,8 +1,10 @@
+import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
-import { SettingsAction, SettingsInput, SettingsRow, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsAction, SettingsInput, SettingsRow, useToast } from "@getpaseo/plugin/client/ui";
 import React, { useState } from "react";
+import { Pressable } from "react-native";
 import { leaveFolderRpc, PLUGIN_ID, removalRpc, useFolderRpc, type PluginStatus } from "../shared/contract";
-import { clock, errorText } from "./styles";
+import { clock, errorText, type Styles } from "./styles";
 
 /** Runs one action at a time and shows how it went. */
 function useAction() {
@@ -18,26 +20,60 @@ function useAction() {
   return { busy, run };
 }
 
-/** Where a plugin runs from, with the switch to a local folder and back. */
-export function SourceRows({ plugin }: { plugin: PluginStatus }) {
+/** Where a plugin is installed from, with the button that opens its details. */
+export function SourceRow({
+  plugin,
+  theme,
+  styles,
+  onManage,
+}: {
+  plugin: PluginStatus;
+  theme: PluginTheme;
+  styles: Styles;
+  onManage: () => void;
+}) {
+  const source = describeSource(plugin);
+  return (
+    <SettingsRow label={`↳ ${source.type}`} hint={source.location}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Manage ${plugin.name ?? plugin.id}`}
+        hitSlop={6}
+        style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+        onPress={onManage}
+      >
+        <Icon name="Settings" size={16} color={theme.colors.foreground} />
+      </Pressable>
+    </SettingsRow>
+  );
+}
+
+/** The source again, with the switch to a local folder and back. */
+export function SourceDetails({ plugin, onClose }: { plugin: PluginStatus; onClose: () => void }) {
   const switchToFolder = useRpc(useFolderRpc);
   const leaveFolder = useRpc(leaveFolderRpc);
   const { busy, run } = useAction();
-  const [editing, setEditing] = useState(false);
-  const [folder, setFolder] = useState("");
-  if (!plugin.installed) return null;
+  const [folder, setFolder] = useState(plugin.folder ?? "");
   const pluginId = plugin.id;
   const name = plugin.name ?? pluginId;
-  const local = plugin.mode === "local";
+  const source = describeSource(plugin);
+  const current = plugin.mode === "local" && folder.trim() === plugin.folder;
   const restart = pluginId === PLUGIN_ID ? " Plugin sync restarts to do this." : "";
 
   return (
     <>
-      {editing ? (
+      <SettingsAction
+        label={`↳ ${source.type}`}
+        hint={source.location}
+        actionLabel="Cancel"
+        disabled={busy}
+        onPress={onClose}
+      />
+      {plugin.installed ? (
         <>
           <SettingsInput
             label="↳ Folder"
-            hint="Full path on this host to the folder with the plugin's paseo-plugin.json."
+            hint="Full path on this host to a folder with the plugin's paseo-plugin.json."
             initialValue={folder}
             placeholder="/path/to/plugin"
             disabled={busy}
@@ -47,35 +83,18 @@ export function SourceRows({ plugin }: { plugin: PluginStatus }) {
             label="↳ Run from this folder"
             hint={`Only on this host. Other hosts keep their version, and settings stay.${restart}`}
             actionLabel="Use folder"
-            disabled={busy || !folder.trim()}
+            disabled={busy || current || !folder.trim()}
             onPress={() =>
               run(async () => {
                 await switchToFolder({ pluginId, folder });
-                setEditing(false);
+                onClose();
                 return `${name} runs from the folder`;
               })
             }
           />
-          <SettingsAction
-            label="↳ Keep the current source"
-            actionLabel="Cancel"
-            disabled={busy}
-            onPress={() => setEditing(false)}
-          />
         </>
-      ) : (
-        <SettingsAction
-          label="↳ Source"
-          hint={plugin.source ?? undefined}
-          actionLabel={local ? "Change folder…" : "Use local folder…"}
-          disabled={busy}
-          onPress={() => {
-            setFolder(plugin.folder ?? "");
-            setEditing(true);
-          }}
-        />
-      )}
-      {plugin.restore && !editing ? (
+      ) : null}
+      {plugin.restore ? (
         <SettingsAction
           label={plugin.restore === "synced" ? "↳ Synced version" : "↳ Previous version"}
           hint={
@@ -88,6 +107,7 @@ export function SourceRows({ plugin }: { plugin: PluginStatus }) {
           onPress={() =>
             run(async () => {
               await leaveFolder({ pluginId });
+              onClose();
               return `${name} no longer runs from the folder`;
             })
           }
@@ -95,6 +115,16 @@ export function SourceRows({ plugin }: { plugin: PluginStatus }) {
       ) : null}
     </>
   );
+}
+
+function describeSource(plugin: PluginStatus): { type: string; location?: string } {
+  if (!plugin.installed || !plugin.source) {
+    return { type: plugin.mode === "synced" ? "Not installed here yet" : "Not installed" };
+  }
+  if (plugin.mode === "local") return { type: "Local folder", location: plugin.source };
+  if (plugin.source.startsWith("git:")) return { type: "Git", location: plugin.source.slice("git:".length) };
+  if (plugin.source.startsWith("npm:")) return { type: "npm", location: plugin.source.slice("npm:".length) };
+  return { type: "Store", location: plugin.source };
 }
 
 /** A plugin that was just uninstalled here, while the other hosts have not been told yet. */

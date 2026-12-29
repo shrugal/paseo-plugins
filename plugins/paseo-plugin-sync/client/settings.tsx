@@ -22,7 +22,7 @@ import {
 } from "../shared/contract";
 import { allSettingsRule, syncSettings, type SyncConfig } from "../shared/settings";
 import { HostsSection } from "./hosts";
-import { RemovalRows, SourceRows } from "./sources";
+import { RemovalRows, SourceDetails, SourceRow } from "./sources";
 import { capitalize, clock, errorText, makeStyles, toggle, type Styles } from "./styles";
 
 const PLUGINS_INFO =
@@ -30,7 +30,7 @@ const PLUGINS_INFO =
   "applies changes from other hosts, but it still passes them on. The switch itself installs or removes " +
   "nothing. After an uninstall you have a minute to keep the plugin on the other hosts. Turned back on, the plugin " +
   "takes the version the other hosts sync. If no other host syncs it, this host's version is sent instead. " +
-  "Turn off All settings under a plugin to sync only the plugin, so its settings, including ones it saves " +
+  "Turn off All settings in a plugin's details to sync only the plugin, so its settings, including ones it saves " +
   "later, stay as they are on this host.";
 
 export function SyncSettings({ theme }: PluginSurfaceProps) {
@@ -122,6 +122,8 @@ export function SyncSettings({ theme }: PluginSurfaceProps) {
               config={config}
               saving={settings.saving}
               update={update}
+              theme={theme}
+              styles={styles}
             />
           ))}
         </SettingsCard>
@@ -156,13 +158,17 @@ function PluginRows({
   config,
   saving,
   update,
+  theme,
+  styles,
 }: {
   plugin: PluginStatus;
   config: SyncConfig;
   saving: boolean;
   update: (patch: Partial<SyncConfig>) => void;
+  theme: PluginTheme;
+  styles: Styles;
 }) {
-  const name = plugin.name ?? plugin.id;
+  const [managing, setManaging] = useState(false);
   if (plugin.removalAt !== null) {
     return (
       <RemovalRows
@@ -173,14 +179,6 @@ function PluginRows({
       />
     );
   }
-  if (plugin.mode === "local") {
-    return (
-      <>
-        <SettingsRow label={name} hint="Runs from a local folder, so it is not synced on this host." />
-        <SourceRows plugin={plugin} />
-      </>
-    );
-  }
   const self = plugin.id === PLUGIN_ID;
   const synced = plugin.mode === "synced";
   const setSynced = (on: boolean) =>
@@ -188,17 +186,23 @@ function PluginRows({
   return (
     <>
       <SettingsSwitch
-        label={name}
-        hint={pluginHint(plugin, self)}
+        label={plugin.name ?? plugin.id}
+        hint={pluginHint(plugin, managing)}
         error={plugin.note?.tone === "error" ? noteText(plugin.note) : null}
         value={synced}
-        disabled={saving}
+        disabled={saving || plugin.mode === "local"}
         onValueChange={setSynced}
       />
-      <SourceRows plugin={plugin} />
-      {synced && !self ? (
-        <SettingsRows plugin={plugin} config={config} saving={saving} update={update} />
-      ) : null}
+      {managing ? (
+        <>
+          <SourceDetails plugin={plugin} onClose={() => setManaging(false)} />
+          {synced && !self ? (
+            <SettingsRows plugin={plugin} config={config} saving={saving} update={update} />
+          ) : null}
+        </>
+      ) : (
+        <SourceRow plugin={plugin} theme={theme} styles={styles} onManage={() => setManaging(true)} />
+      )}
     </>
   );
 }
@@ -250,9 +254,15 @@ function SettingsRows({
   );
 }
 
-function pluginHint(plugin: PluginStatus, self: boolean): string | undefined {
+/** What is happening to the plugin right now and, in its details, what its switch does. */
+function pluginHint(plugin: PluginStatus, managing: boolean): string | undefined {
   const parts = [
-    self ? "Updates Plugin sync itself on linked hosts. Its own settings always stay here." : null,
+    managing && plugin.mode === "local"
+      ? "Runs from a local folder, so it is not synced on this host."
+      : null,
+    managing && plugin.mode !== "local" && plugin.id === PLUGIN_ID
+      ? "Updates Plugin sync itself on linked hosts. Its own settings always stay here."
+      : null,
     plugin.note && plugin.note.tone !== "error" ? noteText(plugin.note) : null,
   ].filter((part): part is string => part !== null);
   return parts.length > 0 ? parts.join(" ") : undefined;

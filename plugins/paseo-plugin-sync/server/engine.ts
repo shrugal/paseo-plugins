@@ -752,12 +752,12 @@ export class SyncEngine {
           removalAt: this.config.enabled ? (this.replica.waitingRemovals().get(pluginKey(id)) ?? null) : null,
           allSettingsExcluded: scope.keepsAllSettings(id),
           settings,
-          note: this.pluginNote(id, installed, mode),
+          note: this.pluginNote(id, installed),
         };
       });
   }
 
-  private pluginNote(id: string, installed: boolean, mode: PluginStatus["mode"]): PluginStatus["note"] {
+  private pluginNote(id: string, installed: boolean): PluginStatus["note"] {
     const applying = this.applying;
     if (applying && parseKey(applying.key)?.pluginId === id) {
       return { text: applyingText(applying, installed), tone: "busy", retryAt: null };
@@ -770,8 +770,6 @@ export class SyncEngine {
         retryAt: failure.kind === "waiting" ? null : failure.until,
       };
     }
-    if (mode === "synced" && !installed)
-      return { text: "Not installed here yet", tone: "waiting", retryAt: null };
     return null;
   }
 }
