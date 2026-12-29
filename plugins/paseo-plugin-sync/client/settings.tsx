@@ -195,13 +195,19 @@ function PluginRows({
       />
       {managing ? (
         <>
-          <SourceDetails plugin={plugin} onClose={() => setManaging(false)} />
+          <SourceDetails plugin={plugin} theme={theme} styles={styles} onClose={() => setManaging(false)} />
           {synced && !self ? (
             <SettingsRows plugin={plugin} config={config} saving={saving} update={update} />
           ) : null}
         </>
       ) : (
-        <SourceRow plugin={plugin} theme={theme} styles={styles} onManage={() => setManaging(true)} />
+        <SourceRow
+          plugin={plugin}
+          theme={theme}
+          styles={styles}
+          open={false}
+          onPress={() => setManaging(true)}
+        />
       )}
     </>
   );

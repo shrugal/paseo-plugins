@@ -20,55 +20,64 @@ function useAction() {
   return { busy, run };
 }
 
-/** Where a plugin is installed from, with the button that opens its details. */
+/** Where a plugin is installed from, with the button that opens its details or goes back from them. */
 export function SourceRow({
   plugin,
   theme,
   styles,
-  onManage,
+  open,
+  disabled = false,
+  onPress,
 }: {
   plugin: PluginStatus;
   theme: PluginTheme;
   styles: Styles;
-  onManage: () => void;
+  open: boolean;
+  disabled?: boolean;
+  onPress: () => void;
 }) {
+  const name = plugin.name ?? plugin.id;
   const source = describeSource(plugin);
   return (
     <SettingsRow label={`↳ ${source.type}`} hint={source.location}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Manage ${plugin.name ?? plugin.id}`}
+        accessibilityLabel={open ? `Close the details of ${name}` : `Manage ${name}`}
+        disabled={disabled}
         hitSlop={6}
-        style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-        onPress={onManage}
+        style={({ pressed }) => [styles.iconButton, (pressed || disabled) && styles.pressed]}
+        onPress={onPress}
       >
-        <Icon name="Settings" size={16} color={theme.colors.foreground} />
+        <Icon name={open ? "Undo2" : "Settings"} size={16} color={theme.colors.foreground} />
       </Pressable>
     </SettingsRow>
   );
 }
 
 /** The source again, with the switch to a local folder and back. */
-export function SourceDetails({ plugin, onClose }: { plugin: PluginStatus; onClose: () => void }) {
+export function SourceDetails({
+  plugin,
+  theme,
+  styles,
+  onClose,
+}: {
+  plugin: PluginStatus;
+  theme: PluginTheme;
+  styles: Styles;
+  onClose: () => void;
+}) {
   const switchToFolder = useRpc(useFolderRpc);
   const leaveFolder = useRpc(leaveFolderRpc);
   const { busy, run } = useAction();
   const [folder, setFolder] = useState(plugin.folder ?? "");
   const pluginId = plugin.id;
   const name = plugin.name ?? pluginId;
-  const source = describeSource(plugin);
   const current = plugin.mode === "local" && folder.trim() === plugin.folder;
   const restart = pluginId === PLUGIN_ID ? " Plugin sync restarts to do this." : "";
 
   return (
     <>
-      <SettingsAction
-        label={`↳ ${source.type}`}
-        hint={source.location}
-        actionLabel="Cancel"
-        disabled={busy}
-        onPress={onClose}
-      />
+      <SourceRow plugin={plugin} theme={theme} styles={styles} open disabled={busy} onPress={onClose} />
       {plugin.installed ? (
         <>
           <SettingsInput

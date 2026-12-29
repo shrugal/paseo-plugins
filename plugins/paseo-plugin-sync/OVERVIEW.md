@@ -65,7 +65,7 @@ stay as they are. Inbound hosts show their sync state and are renamed or removed
 ## Switching a plugin's source
 
 **Plugins** lists each plugin with its sync switch and where it is installed from. The gear button opens its
-details, and **Cancel** closes them. To work on a plugin, or try a version that is not published, open its details:
+details, and the arrow button in its place closes them. To work on a plugin, or try a version that is not published, open its details:
 
 - Enter a folder and choose **Use folder**. This runs the plugin from a folder on this host. Nothing is uninstalled: its settings stay,
   the downloaded version stays on disk, and the other hosts keep theirs. The folder must hold the same plugin.
