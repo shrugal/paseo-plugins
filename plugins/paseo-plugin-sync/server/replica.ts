@@ -24,6 +24,8 @@ export interface ReplicaState {
   observed: Record<string, string>;
   /** Plugins uninstalled here whose removal has not been sent yet, with the time it will be. */
   removals?: Record<string, number>;
+  /** Settings that were saved here but that the plugin stores differently, see `settle`. */
+  settled?: Record<string, string>;
 }
 
 export type LocalSnapshot = ReadonlyMap<string, JsonValue>;
@@ -39,6 +41,7 @@ export class Replica {
   private readonly entries: Map<string, Entry>;
   private readonly observed: Map<string, string>;
   private readonly removals: Map<string, number>;
+  private readonly settled: Map<string, string>;
   private readonly now: () => number;
   private readonly removalDelayMs: number;
   private initializedAt: number | null;
@@ -51,6 +54,7 @@ export class Replica {
     this.entries = new Map(Object.entries(state.entries));
     this.observed = new Map(Object.entries(state.observed));
     this.removals = new Map(Object.entries(state.removals ?? {}));
+    this.settled = new Map(Object.entries(state.settled ?? {}));
     this.initializedAt = state.initializedAt;
   }
 
@@ -69,6 +73,7 @@ export class Replica {
       if (!isRemoved(value)) this.removals.delete(key);
       if (value === undefined) {
         this.observed.delete(key);
+        this.settled.delete(key);
         continue;
       }
       const hash = hashValue(value);
@@ -157,7 +162,7 @@ export class Replica {
     return accepted;
   }
 
-  /** Remembers settings this host just saved for an entry, so a local change right after them counts as one. */
+  /** Remembers a value this host just took on, so only a local change after it counts as one. */
   applied(key: string, value: JsonValue): void {
     this.observed.set(key, hashValue(value));
   }
@@ -177,6 +182,16 @@ export class Replica {
     if (this.removals.delete(key)) this.observed.set(key, REMOVED_HASH);
   }
 
+  /**
+   * Remembers what a plugin stored for an entry's settings. Its schema can add defaults or drop fields it does not
+   * know. That is neither a change to send on nor a reason to save the same entry again.
+   */
+  settle(entry: Entry, stored: JsonValue, scope: Scope): void {
+    this.applied(entry.key, stored);
+    if (sameProjection(scope, entry.key, entry.value, stored)) this.settled.delete(entry.key);
+    else this.settled.set(entry.key, settledId(scope, entry, stored));
+  }
+
   pending(local: LocalSnapshot, scope: Scope): Entry[] {
     const pending: Entry[] = [];
     for (const entry of this.entries.values()) {
@@ -187,7 +202,11 @@ export class Replica {
         if (plugin === undefined || isRemoved(plugin) || isRemoved(entry.value)) continue;
       }
       const value = localValue(entry.key, local);
-      if (value === undefined || !sameProjection(scope, entry.key, entry.value, value)) pending.push(entry);
+      if (value !== undefined) {
+        if (sameProjection(scope, entry.key, entry.value, value)) continue;
+        if (this.settled.get(entry.key) === settledId(scope, entry, value)) continue;
+      }
+      pending.push(entry);
     }
     return pending.sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
   }
@@ -230,6 +249,7 @@ export class Replica {
       entries: Object.fromEntries(this.entries),
       observed: Object.fromEntries(this.observed),
       removals: Object.fromEntries(this.removals),
+      settled: Object.fromEntries(this.settled),
     };
   }
 
@@ -272,6 +292,10 @@ function localValue(key: string, local: LocalSnapshot): JsonValue | undefined {
   const value = local.get(key);
   if (value !== undefined) return value;
   return parseKey(key)?.type === "plugin" ? REMOVED : undefined;
+}
+
+function settledId(scope: Scope, entry: Entry, stored: JsonValue): string {
+  return `${hashValue(scope.project(entry.key, entry.value))}:${hashValue(stored)}`;
 }
 
 function sameProjection(scope: Scope, key: string, a: JsonValue, b: JsonValue): boolean {

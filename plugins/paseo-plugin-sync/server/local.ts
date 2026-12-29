@@ -62,7 +62,7 @@ export class DaemonLocal implements LocalPort {
     }
   }
 
-  async apply(entry: Entry, view: LocalView, scope: Scope): Promise<void> {
+  async apply(entry: Entry, view: LocalView, scope: Scope): Promise<JsonValue | void> {
     const parsed = parseKey(entry.key);
     if (!parsed) return;
     if (parsed.type === "plugin") {
@@ -73,7 +73,7 @@ export class DaemonLocal implements LocalPort {
       }
       return;
     }
-    await this.writeSettings(parsed.pluginId, parsed.settingsId, view.values.get(entry.key), entry, scope);
+    return this.writeSettings(parsed.pluginId, parsed.settingsId, view.values.get(entry.key), entry, scope);
   }
 
   watch(onChange: () => void): () => void {
@@ -125,7 +125,7 @@ export class DaemonLocal implements LocalPort {
     local: JsonValue | undefined,
     entry: Entry,
     scope: Scope,
-  ): Promise<void> {
+  ): Promise<JsonValue> {
     const target = entry.value;
     if (!isObject(target) || typeof target.version !== "number" || !isObject(target.values)) {
       throw new Error("The settings entry is malformed");
@@ -144,8 +144,8 @@ export class DaemonLocal implements LocalPort {
       const result = (await this.client.invokePluginRpc(pluginId, `settings.${settingsId}.write`, {
         revision: read.revision,
         values,
-      })) as { status?: string; error?: string };
-      if (result.status === "saved") return;
+      })) as { status?: string; error?: string; values?: JsonValue };
+      if (result.status === "saved") return { version: target.version, values: result.values ?? values };
       if (result.status === "invalid")
         throw new WaitingError(result.error ?? "the plugin rejected these settings");
     }

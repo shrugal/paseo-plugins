@@ -3,7 +3,15 @@ import { afterEach, test } from "node:test";
 import type { Peer } from "../shared/contract";
 import { DEFAULT_CONFIG, type SyncConfig } from "../shared/settings";
 import { SyncEngine } from "../server/engine";
-import { isObject, isRemoved, parseKey, type Entry, type JsonValue, type Scope } from "../server/entries";
+import {
+  isObject,
+  isRemoved,
+  parseKey,
+  type Entry,
+  type JsonObject,
+  type JsonValue,
+  type Scope,
+} from "../server/entries";
 import {
   WaitingError,
   type HostInfo,
@@ -23,6 +31,8 @@ class FakeLocal implements LocalPort {
   storeDown = false;
   /** Fails the next install after the old source was removed, as a download that breaks off does. */
   failInstall = false;
+  /** What the plugin's schema makes of saved settings: filled in defaults, dropped unknown fields. */
+  schema: (values: JsonObject) => JsonObject = (values) => values;
   private readonly previous = new Map<string, JsonValue>();
   private readonly listeners = new Set<() => void>();
 
@@ -71,7 +81,7 @@ class FakeLocal implements LocalPort {
     this.changed();
   }
 
-  async apply(entry: Entry, view: LocalView, scope: Scope): Promise<void> {
+  async apply(entry: Entry, view: LocalView, scope: Scope): Promise<JsonValue | void> {
     const parsed = parseKey(entry.key);
     this.attempts.push(entry.key);
     if (
@@ -103,7 +113,11 @@ class FakeLocal implements LocalPort {
       if (isObject(local) && isObject(entry.value) && local.version !== entry.value.version) {
         throw new WaitingError("settings versions differ");
       }
-      this.values.set(entry.key, scope.apply(entry.key, entry.value, local));
+      const merged = scope.apply(entry.key, entry.value, local) as { version: number; values: JsonObject };
+      const stored = { ...merged, values: this.schema(merged.values) };
+      this.values.set(entry.key, stored);
+      this.changed();
+      return stored;
     }
     this.changed();
   }
@@ -531,9 +545,10 @@ test("a change made right after a plugin's first synced settings is kept", async
 
   const apply = b.local.apply.bind(b.local);
   b.local.apply = async (entry, view, scope) => {
-    await apply(entry, view, scope);
+    const stored = await apply(entry, view, scope);
     b.local.apply = apply;
     b.local.set(DEMO_SETTINGS, settings({ theme: "blue" }));
+    return stored;
   };
   a.local.set(DEMO_SETTINGS, settings({ theme: "dark" }));
   await eventually(() => {
@@ -844,4 +859,41 @@ test("an install that fails after the old source was removed is retried, not sen
   await eventually(() => assert.deepEqual(b.local.values.get(DEMO), registryPlugin("1.0.0")));
   assert.equal(b.local.failInstall, false);
   assert.deepEqual(a.local.values.get(DEMO), registryPlugin("1.0.0"));
+});
+
+test("settings another plugin version completes or trims are saved once, not over and over", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const newer = host(network, "newer");
+  const older = host(network, "older");
+  network.link("a", "newer");
+  network.link("a", "older");
+  newer.local.schema = (values) => ({ agentTools: true, ...values });
+  older.local.schema = (values) =>
+    Object.fromEntries(Object.entries(values).filter(([name]) => name === "theme"));
+  a.local.set(DEMO, gitPlugin("r1"));
+  a.local.set(DEMO_SETTINGS, settings({ theme: "dark", size: 2 }));
+  for (const { engine } of [a, newer, older]) engine.start();
+  await eventually(() => {
+    assert.deepEqual(
+      newer.local.values.get(DEMO_SETTINGS),
+      settings({ theme: "dark", size: 2, agentTools: true }),
+    );
+    assert.deepEqual(older.local.values.get(DEMO_SETTINGS), settings({ theme: "dark" }));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const saves = (local: FakeLocal) => local.attempts.filter((key) => key === DEMO_SETTINGS).length;
+  assert.deepEqual([saves(a.local), saves(newer.local), saves(older.local)], [0, 1, 1]);
+  assert.deepEqual(a.replica.entry(DEMO_SETTINGS)?.value, settings({ theme: "dark", size: 2 }));
+
+  a.local.set(DEMO_SETTINGS, settings({ theme: "light", size: 2 }));
+  await eventually(() => {
+    assert.deepEqual(
+      newer.local.values.get(DEMO_SETTINGS),
+      settings({ theme: "light", size: 2, agentTools: true }),
+    );
+    assert.deepEqual(older.local.values.get(DEMO_SETTINGS), settings({ theme: "light" }));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual([saves(a.local), saves(newer.local), saves(older.local)], [0, 2, 2]);
 });

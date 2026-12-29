@@ -21,7 +21,8 @@ export interface SourceView {
 
 export interface LocalPort {
   snapshot(): Promise<LocalView>;
-  apply(entry: Entry, view: LocalView, scope: Scope): Promise<void>;
+  /** Takes on an entry. Returns settings as the plugin stored them, which can differ from the entry. */
+  apply(entry: Entry, view: LocalView, scope: Scope): Promise<JsonValue | void>;
   watch(onChange: () => void): () => void;
   /** Runs an installed plugin from a folder without uninstalling it. */
   useFolder(pluginId: string, folder: string): Promise<void>;

@@ -392,3 +392,42 @@ test("state survives a save and load", () => {
   const loaded = new Replica(JSON.parse(JSON.stringify(a.state())));
   assert.deepEqual(loaded.state(), a.state());
 });
+
+test("settings a plugin stored differently count as applied until they or the entry change", () => {
+  const plugin = gitPlugin("r1");
+  const before = snapshot({ [DEMO]: plugin, [DEMO_SETTINGS]: settings({ theme: "dark" }) });
+  const stored = settings({ theme: "light", tools: true });
+  const after = snapshot({ [DEMO]: plugin, [DEMO_SETTINGS]: stored });
+  const entry = {
+    key: DEMO_SETTINGS,
+    stamp: { time: 5000, counter: 0, host: "b" },
+    value: settings({ theme: "light" }),
+  };
+  const a = replica("a");
+  a.scan(before, everything);
+  a.receive([entry]);
+  assert.equal(a.pending(before, everything).length, 1);
+  a.settle(entry, stored, everything);
+  const restarted = new Replica(JSON.parse(JSON.stringify(a.state())), () => 1000);
+  assert.deepEqual(restarted.scan(after, everything), []);
+  assert.deepEqual(restarted.pending(after, everything), []);
+
+  // A field that was kept on this host when the entry was applied is applied once it syncs again.
+  const keeping = new Scope({ plugins: [], settings: ["demo/prefs.theme"] });
+  const kept = replica("a");
+  kept.scan(before, keeping);
+  kept.receive([entry]);
+  const keptStored = settings({ theme: "dark", tools: true });
+  kept.settle(entry, keptStored, keeping);
+  const keptAfter = snapshot({ [DEMO]: plugin, [DEMO_SETTINGS]: keptStored });
+  assert.deepEqual(kept.pending(keptAfter, keeping), []);
+  assert.equal(kept.pending(keptAfter, everything).length, 1);
+
+  restarted.receive([{ ...entry, stamp: { ...entry.stamp, time: 6000 }, value: settings({ theme: "red" }) }]);
+  assert.equal(restarted.pending(after, everything).length, 1);
+  const changed = snapshot({ [DEMO]: plugin, [DEMO_SETTINGS]: settings({ theme: "blue", tools: true }) });
+  assert.deepEqual(
+    restarted.scan(changed, everything).map((item) => item.value),
+    [settings({ theme: "blue", tools: true })],
+  );
+});

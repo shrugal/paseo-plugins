@@ -136,7 +136,13 @@ test("a removal removes the plugin", async () => {
 test("settings are saved through the plugin against its current revision", async () => {
   const { client, calls } = fakeClient();
   const local = new DaemonLocal(client, directory, sourcesFile());
-  await local.apply(entry(DEMO_SETTINGS, settings({ theme: "light" })), await view(local), everything);
+  const stored = await local.apply(
+    entry(DEMO_SETTINGS, settings({ theme: "light" })),
+    await view(local),
+    everything,
+  );
+  // What the plugin answered with, not what was sent.
+  assert.deepEqual(stored, settings({}));
   assert.deepEqual(calls, [
     ["rpc", "demo", "settings.prefs.read", {}],
     ["rpc", "demo", "settings.prefs.write", { revision: "rev-1", values: { theme: "light" } }],

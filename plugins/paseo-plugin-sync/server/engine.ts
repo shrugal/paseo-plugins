@@ -389,10 +389,8 @@ export class SyncEngine {
         this.applying = entry;
         this.emitStatus();
         try {
-          await this.local.apply(entry, view, scope);
-          if (parseKey(entry.key)?.type === "settings") {
-            this.replica.applied(entry.key, scope.apply(entry.key, entry.value, view.values.get(entry.key)));
-          }
+          const stored = await this.local.apply(entry, view, scope);
+          if (stored) this.replica.settle(entry, stored, scope);
           this.failures.delete(entry.key);
           applied += 1;
           this.note(`Applied ${describe([entry], view)}`, "good");
