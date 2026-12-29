@@ -180,23 +180,33 @@ describe("glab logins", () => {
   });
 });
 
+const REPORT = (args) =>
+  `process.stdout.write(JSON.stringify({ token: process.env.GITLAB_TOKEN ?? null, host: process.env.GITLAB_HOST ?? null, args: ${args}, input: require("fs").readFileSync(0, "utf8") }));\n`;
+
+function installFakeGlab(bin) {
+  if (process.platform !== "win32") {
+    const script = `#!${process.execPath}\n${REPORT("process.argv.slice(2)")}`;
+    fs.writeFileSync(path.join(bin, "glab"), script, { mode: 0o755 });
+    return {};
+  }
+  const preload = path.join(bin, "glab.cjs");
+  const args = `[require("path").basename(process.argv[1]), ...process.argv.slice(2)]`;
+  fs.writeFileSync(preload, `${REPORT(args)}process.exit(0);\n`);
+  fs.copyFileSync(process.execPath, path.join(bin, "glab.exe"));
+  return { NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"` };
+}
+
 describe("runGlab", () => {
   test("hides token and host variables from glab so its per-host login applies", async () => {
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-gitlab-glab-"));
-    const script = path.join(bin, "glab");
-    fs.writeFileSync(
-      script,
-      `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({ token: process.env.GITLAB_TOKEN ?? null, host: process.env.GITLAB_HOST ?? null, args: process.argv.slice(2), input: require("fs").readFileSync(0, "utf8") }));\n`,
-      { mode: 0o755 },
-    );
-    const saved = {
-      PATH: process.env.PATH,
-      GITLAB_TOKEN: process.env.GITLAB_TOKEN,
-      GITLAB_HOST: process.env.GITLAB_HOST,
+    const overrides = {
+      PATH: bin,
+      GITLAB_TOKEN: "glpat-other-host",
+      GITLAB_HOST: "other.example.com",
+      ...installFakeGlab(bin),
     };
-    process.env.PATH = bin;
-    process.env.GITLAB_TOKEN = "glpat-other-host";
-    process.env.GITLAB_HOST = "other.example.com";
+    const saved = Object.fromEntries(Object.keys(overrides).map((name) => [name, process.env[name]]));
+    Object.assign(process.env, overrides);
     try {
       const result = await runGlab(["api", "user"], { input: "body" });
       assert.deepEqual(JSON.parse(result.stdout.toString()), {
