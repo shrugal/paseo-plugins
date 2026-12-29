@@ -725,8 +725,8 @@ function WorkspaceLink({
         opacity: pressed ? 0.7 : 1,
       })}
     >
-      <Icon name="FolderOpen" size={12} color={theme.colors.accent} />
-      <Text style={{ color: theme.colors.accent, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>
+      <Icon name="FolderOpen" size={12} color={theme.colors.foregroundMuted} />
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>
         {name}
       </Text>
     </Pressable>
