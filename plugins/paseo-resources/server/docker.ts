@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import http from "node:http";
 import type { RpcInput } from "@getpaseo/plugin";
 import type { Container, DockerProject, DockerQuery, Snapshot, dockerActionRpc } from "../shared/contracts";
-import type { RunningContainer } from "./archive";
+import { realPath, type RunningContainer } from "./archive";
 import { cachedSource, type CachedSource } from "./cache";
 import { jsonLines, parseSize, run } from "./exec";
 
@@ -97,7 +97,8 @@ async function inventory(): Promise<Inventory> {
   const projects = new Map<string, DockerProject>();
   const projectOf = (name: string) => {
     let entry = projects.get(name);
-    if (!entry) projects.set(name, (entry = { name, workingDir: null, stale: false, volumes: 0 }));
+    if (!entry)
+      projects.set(name, (entry = { name, workingDir: null, realDir: null, stale: false, volumes: 0 }));
     return entry;
   };
 
@@ -128,7 +129,10 @@ async function inventory(): Promise<Inventory> {
   // Volumes carry no working_dir, so a project with only volumes left (after `compose down`) is
   // never stale: that is also how a stopped dev database looks.
   for (const name of volumeProjects) if (name) projectOf(name).volumes += 1;
-  for (const entry of projects.values()) entry.stale = entry.workingDir !== null && !live.has(entry.name);
+  for (const entry of projects.values()) {
+    entry.stale = entry.workingDir !== null && !live.has(entry.name);
+    entry.realDir = entry.workingDir && realPath(entry.workingDir);
+  }
 
   return {
     version,

@@ -39,7 +39,8 @@ export interface RunningContainer {
   workingDir: string;
 }
 
-function realPath(dir: string): string {
+/** The folder with links followed, or as given when it's gone. */
+export function realPath(dir: string): string {
   try {
     return realpathSync(dir);
   } catch {

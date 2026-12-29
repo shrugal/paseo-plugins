@@ -40,6 +40,8 @@ const container = z.object({
 const project = z.object({
   name: z.string(),
   workingDir: z.string().nullable(),
+  // the same folder with links followed: Paseo may know it by either path
+  realDir: z.string().nullable(),
   // every container was started from a directory that no longer exists, e.g. a deleted worktree
   stale: z.boolean(),
   volumes: z.number().int(),
