@@ -14,7 +14,7 @@ import {
 import { createMatcher } from "../shared/matcher";
 import { SearchSession, type SessionDeps } from "../client/session";
 import { queryAt } from "../client/source";
-import { selectionKey, type EditorHit, type EditorView } from "../client/editor";
+import { paneOf, selectionKey, type EditorHit, type EditorView } from "../client/editor";
 import { findOccurrences } from "../client/word-highlights";
 import { disarmWordSearch, pressInEditor, selectClicked, type Marks } from "../client/word-search";
 import type { FileMatches, SearchEvent, SearchOptions } from "../shared/contract";
@@ -223,6 +223,29 @@ test("ignores events of a replaced search", () => {
   assert.equal(session.targets().length, 4);
   session.setCurrent(3);
   assert.equal(session.getState().current, 3);
+});
+
+/** An element whose React tree provides `values`, the innermost first. */
+function drawnIn(...values: unknown[]): Element {
+  const fiber = values.reduceRight<object | null>(
+    (parent, value) => ({ memoizedProps: { value }, return: parent }),
+    null,
+  );
+  return { __reactFiber$test: { memoizedProps: {}, return: fiber } } as unknown as Element;
+}
+
+test("finds an editor's pane in each shape Paseo has given its context", () => {
+  const target = { kind: "file", path: "a.ts" };
+  const ids = { serverId: "host", workspaceId: "ws" };
+  const commands = { openFileInWorkspace: () => undefined };
+  const pane = { ...ids, target };
+  const focus = { isPaneFocused: true };
+  assert.deepEqual(paneOf(drawnIn(focus, { ...ids, target, ...commands })), pane, "0.20 and 0.21");
+  assert.deepEqual(paneOf(drawnIn(focus, { workspace: ids, target, ...commands })), pane, "0.22");
+  const tabState = { kind: "draft" };
+  assert.deepEqual(paneOf(drawnIn(focus, tabState, target, { workspace: ids, commands })), pane, "0.23");
+  assert.equal(paneOf(drawnIn(focus, { workspace: ids, commands })), undefined, "no target");
+  assert.equal(paneOf(drawnIn(target, focus)), undefined, "no pane");
 });
 
 test("finds a word's occurrences as document positions", () => {

@@ -38,24 +38,35 @@ type Fiber = { memoizedProps?: Record<string, unknown>; return?: Fiber | null };
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
+const isTarget = (value: unknown): value is PaneContext["target"] =>
+  isObject(value) && typeof value.kind === "string";
+
 export const EDITOR = '[data-testid="file-source-editor"]';
 
-/** The Paseo pane an element is drawn in, from the context value its React tree provides. */
+/**
+ * The Paseo pane an element is drawn in, from the context values its React tree provides. Up to Paseo
+ * 0.21 one value holds the IDs, the target and the commands. 0.22 moved the IDs into `workspace`, and
+ * 0.23 the commands into `commands` and the target into a context of its own, right inside the pane's.
+ */
 export function paneOf(element: Element): PaneContext | undefined {
   const key = Object.keys(element).find((name) => name.startsWith("__reactFiber$"));
   let fiber = key ? (element as unknown as Record<string, Fiber>)[key] : undefined;
+  let nearest: PaneContext["target"] | undefined;
   for (let depth = 0; fiber && depth < 150; depth += 1, fiber = fiber.return ?? undefined) {
     const value = fiber.memoizedProps?.value;
+    if (!isObject(value)) continue;
+    const ids = isObject(value.workspace) ? value.workspace : value;
+    const commands = isObject(value.commands) ? value.commands : value;
     if (
-      isObject(value) &&
-      typeof value.serverId === "string" &&
-      typeof value.workspaceId === "string" &&
-      isObject(value.target) &&
-      typeof value.target.kind === "string" &&
-      typeof value.openFileInWorkspace === "function"
+      typeof ids.serverId === "string" &&
+      typeof ids.workspaceId === "string" &&
+      typeof commands.openFileInWorkspace === "function"
     ) {
-      return value as unknown as PaneContext;
+      const target = isTarget(value.target) ? value.target : nearest;
+      return target && { serverId: ids.serverId, workspaceId: ids.workspaceId, target };
     }
+    // Other contexts may hold a `kind` too; the last one before the pane's context is its target.
+    if (isTarget(value)) nearest = value;
   }
   return undefined;
 }
