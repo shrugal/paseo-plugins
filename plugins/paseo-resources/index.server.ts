@@ -5,7 +5,6 @@ import {
   signalProcessRpc,
   snapshotRpc,
   summaryRpc,
-  type Snapshot,
 } from "./shared/contracts";
 import { cachedSource } from "./server/cache";
 import { dockerAction, dockerSources } from "./server/docker";
@@ -22,10 +21,10 @@ export default function contribute(server: PluginServerContext) {
   const docker = dockerSources();
 
   server.handle(summaryRpc, () => summary());
-  server.handle(snapshotRpc, async (): Promise<Snapshot> => {
+  server.handle(snapshotRpc, async (_input, { account }) => {
     const [s, d] = await Promise.all([system.get(), docker.snapshot()]);
     if (!s) throw new Error(system.status().error ?? "No reading yet");
-    return { ...s, docker: d };
+    return { ...s, docker: d, canChange: account.permissions.includes("daemon.manage") };
   });
   server.handle(dockerActionRpc, async (input) => {
     const done = dockerAction(input).then(async (result) => {

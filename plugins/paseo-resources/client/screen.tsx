@@ -34,7 +34,8 @@ import {
 } from "./ui";
 
 type Docker = Extract<Snapshot["docker"], { available: true }>;
-type Ask = (confirmation: Confirmation) => void;
+// null for someone who may only look: whatever would ask for or run an action isn't offered then
+type Ask = ((confirmation: Confirmation) => void) | null;
 
 export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
   const snapshot = useRpc(snapshotRpc);
@@ -50,7 +51,7 @@ export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
   useEffect(() => {
     if (visible && Date.now() - dataUpdatedAt > 5_000) void refetch({ cancelRefetch: false });
   }, [visible, dataUpdatedAt, refetch]);
-  const { ask, dialog } = useConfirm(theme, host.id);
+  const confirm = useConfirm(theme, host.id);
   const c = theme.colors;
   const s = query.data;
 
@@ -74,6 +75,7 @@ export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
     );
   }
 
+  const ask = s.canChange ? confirm.ask : null;
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: c.surface0 }}
@@ -94,6 +96,11 @@ export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
         </Text>
         {query.error ? <Text style={{ color: c.statusDanger }}>Refresh failed</Text> : null}
       </View>
+      {s.canChange ? null : (
+        <Text style={{ color: c.foregroundMuted }}>
+          You can look at this host. Stopping processes and changing Docker is up to its owners.
+        </Text>
+      )}
       <SystemCards theme={theme} s={s} />
       <MemoryByApp theme={theme} compact={layout.compact} s={s} />
       <Processes theme={theme} compact={layout.compact} s={s} ask={ask} />
@@ -104,7 +111,7 @@ export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
           <Text style={{ color: c.foregroundMuted }}>{s.docker.reason}</Text>
         </Section>
       )}
-      {dialog}
+      {confirm.dialog}
     </ScrollView>
   );
 }
@@ -284,7 +291,7 @@ function Processes({
   const c = theme.colors;
   const list = by === "cpu" ? s.topCpu : s.topMemory;
   const open = (p: ProcessInfo) =>
-    ask({
+    ask?.({
       title: `${p.name} (${p.pid})`,
       message: `Owned by ${p.user}. Terminate asks it to exit; Force quit kills it immediately and can lose unsaved work.`,
       actions: [
@@ -305,7 +312,7 @@ function Processes({
     >
       <List theme={theme}>
         {list.map((p) => (
-          <Row key={p.pid} theme={theme} onPress={() => open(p)}>
+          <Row key={p.pid} theme={theme} onPress={ask ? () => open(p) : undefined}>
             <Text style={{ color: c.foreground, flex: 1 }} numberOfLines={1}>
               {p.name}
             </Text>
@@ -375,7 +382,7 @@ function DockerSection({
   const stopped = d.containerList.length - running.length;
   const buildCache = d.buildCache?.sizeBytes ?? 0;
   const prune = (title: string, message: string, target: PruneTarget) =>
-    ask({
+    ask?.({
       title,
       message,
       actions: [{ label: "Delete", danger: true, run: () => action({ kind: "prune", target }) }],
@@ -442,7 +449,7 @@ function DockerSection({
     if (x.project) byProject.set(x.project, [...(byProject.get(x.project) ?? []), x]);
   const loose = d.containerList.filter((x) => !x.project && x.state !== "running");
   const stopAll = () =>
-    ask({
+    ask?.({
       title: `Stop ${count(running.length, "running container")}`,
       message:
         "Stops every running container on this host. Nothing is deleted; start them again from their project.",
@@ -469,19 +476,28 @@ function DockerSection({
           {disk?.error ? "No disk usage from Docker yet." : "Asking Docker for disk usage…"}
         </Text>
       )}
-      <ContainerSizes theme={theme} hostId={hostId} q={d.queries.find((q) => q.id === "sizes")} />
+      <ContainerSizes
+        theme={theme}
+        hostId={hostId}
+        q={d.queries.find((q) => q.id === "sizes")}
+        canCalculate={ask !== null}
+      />
 
-      <SubTitle theme={theme}>Free up space</SubTitle>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {cleanups.map((x) => (
-          <Button key={x.label} theme={theme} icon="Trash2" danger label={x.label} onPress={x.open} />
-        ))}
-      </View>
+      {ask ? (
+        <>
+          <SubTitle theme={theme}>Free up space</SubTitle>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {cleanups.map((x) => (
+              <Button key={x.label} theme={theme} icon="Trash2" danger label={x.label} onPress={x.open} />
+            ))}
+          </View>
+        </>
+      ) : null}
 
       <SubTitle
         theme={theme}
         trailing={
-          running.length > 1 ? (
+          ask && running.length > 1 ? (
             <Button theme={theme} icon="CircleStop" label="Stop all" onPress={stopAll} />
           ) : undefined
         }
@@ -505,13 +521,15 @@ function DockerSection({
                 ) : null}
               </View>
               <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{containerUsage(x)}</Text>
-              <StopButton
-                theme={theme}
-                label={x.name}
-                onStop={() =>
-                  void runAction(() => action({ kind: "containers", action: "stop", names: [x.name] }))
-                }
-              />
+              {ask ? (
+                <StopButton
+                  theme={theme}
+                  label={x.name}
+                  onStop={() =>
+                    void runAction(() => action({ kind: "containers", action: "stop", names: [x.name] }))
+                  }
+                />
+              ) : null}
             </Row>
           ))}
         </List>
@@ -558,7 +576,17 @@ function DockerSection({
  * Container sizes on request: on storage drivers without a cheap diff size, such as btrfs, Docker
  * reads every container's writable layer for them, which can keep it busy for minutes.
  */
-function ContainerSizes({ theme, hostId, q }: { theme: PluginTheme; hostId: string; q?: DockerQuery }) {
+function ContainerSizes({
+  theme,
+  hostId,
+  q,
+  canCalculate,
+}: {
+  theme: PluginTheme;
+  hostId: string;
+  q?: DockerQuery;
+  canCalculate: boolean;
+}) {
   const calculate = useRpc(containerSizesRpc);
   const runAction = useRunAction(hostId);
   const [asking, setAsking] = useState(false);
@@ -587,7 +615,7 @@ function ContainerSizes({ theme, hostId, q }: { theme: PluginTheme; hostId: stri
       >
         {text}
       </Text>
-      {!busy && q.nextInMs === 0 ? (
+      {canCalculate && !busy && q.nextInMs === 0 ? (
         <Button
           theme={theme}
           icon="HardDrive"
@@ -663,7 +691,7 @@ function ProjectRow({
     ],
   };
   const menu = () =>
-    ask({
+    ask?.({
       title: p.name,
       message: `${contents}${p.workingDir ? `, started from ${p.workingDir}` : ""}.`,
       actions: [
@@ -696,7 +724,7 @@ function ProjectRow({
           {summary}
           {mem ? ` · ${memory(mem)}` : ""}
         </Text>
-        <IconButton theme={theme} icon="Ellipsis" label={`${p.name} actions`} onPress={menu} />
+        {ask ? <IconButton theme={theme} icon="Ellipsis" label={`${p.name} actions`} onPress={menu} /> : null}
       </Row>
       {open ? containers.map((x) => <ContainerRow key={x.id} theme={theme} x={x} ask={ask} indent />) : null}
     </View>
@@ -720,7 +748,7 @@ function ContainerRow({
   const run = (a: "start" | "stop" | "restart" | "remove") => () =>
     action({ kind: "containers", action: a, names: [x.name] });
   const menu = () =>
-    ask({
+    ask?.({
       title: x.name,
       message: `${x.image} · ${x.status}${x.ports ? `\n${x.ports}` : ""}`,
       actions: up
@@ -735,7 +763,7 @@ function ContainerRow({
           ],
     });
   return (
-    <Row theme={theme} onPress={menu}>
+    <Row theme={theme} onPress={ask ? menu : undefined}>
       {indent ? <View style={{ width: 22 }} /> : null}
       <View
         style={{
@@ -751,7 +779,7 @@ function ContainerRow({
       <Text style={{ color: c.foregroundMuted, fontSize: 12 }} numberOfLines={1}>
         {up ? containerUsage(x) : [x.status, written(x)].filter(Boolean).join(" · ")}
       </Text>
-      <IconButton theme={theme} icon="Ellipsis" label={`${x.name} actions`} onPress={menu} />
+      {ask ? <IconButton theme={theme} icon="Ellipsis" label={`${x.name} actions`} onPress={menu} /> : null}
     </Row>
   );
 }

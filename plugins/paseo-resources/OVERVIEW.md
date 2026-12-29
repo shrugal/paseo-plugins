@@ -21,6 +21,9 @@ Actions:
   volumes (its data) and networks. Both ask first.
 - Terminate or force quit a process you own. Asks first.
 
+On a shared host, only its owners can use these actions. Collaborators who can see the host get the
+same screen without them, including the names of all processes and Compose projects on the host.
+
 Memory is shown in binary units, like Activity Monitor; disk and Docker sizes in decimal units,
 like Finder and Docker. A Compose project is marked stale when its containers were started from a folder that no longer
 exists, such as a deleted worktree.
