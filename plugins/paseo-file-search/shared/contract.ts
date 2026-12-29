@@ -52,9 +52,16 @@ export const searchEventSchema = z.discriminatedUnion("type", [
 
 export type SearchEvent = z.infer<typeof searchEventSchema>;
 
+/**
+ * What Paseo asks for its own file reads. Without it, Paseo 0.23 keeps both calls to a shared host's
+ * owners; older versions ignore it.
+ */
+const permissions = ["workspace.read"] as const;
+
 /** Releasing the subscription stops the search. */
 export const searchStream = defineSubscription({
   name: "search.stream",
+  permissions,
   input: searchOptionsSchema.extend({
     workspaceId: z.string().min(1),
     /** Changes to search again with the same options. */
@@ -82,6 +89,7 @@ export type LineTokens = z.infer<typeof lineTokensSchema>;
 
 export const highlightLines = defineRpc({
   name: "highlight.lines",
+  permissions,
   input: z.object({
     workspaceId: z.string().min(1),
     path: z.string().min(1).max(4096),

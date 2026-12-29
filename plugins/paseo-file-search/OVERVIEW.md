@@ -64,6 +64,8 @@ settings Paseo keeps in the web and desktop apps; phones use Paseo's default the
 
 Requires Paseo 0.20.0 or later and Git on the daemon host. There are no settings.
 
+On a host shared with other accounts, everyone who may read its workspaces can search them.
+
 ## Data and limits
 
 - A search stops at 2,000 results and says so. Narrow it with a longer query or the file filters.
