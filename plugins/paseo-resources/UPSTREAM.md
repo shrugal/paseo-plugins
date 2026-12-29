@@ -27,6 +27,8 @@ These are written in upstream's style, one commit each, so they can go back upst
 - The UI components come from `@getpaseo/plugin/client/ui`; `client/react-native` is its deprecated name.
 - Collaborators on a shared host get a read-only screen. The summary and snapshot RPCs accept `daemon.read`, the
   actions still need `daemon.manage`, and the snapshot's `canChange` tells the screen whether to offer them.
+- A Compose project links to the workspace it was started from, and archiving a workspace warns when that deletes
+  a worktree with a Compose project still running from it (`server/archive.ts`, `shared/paths.ts`, with tests).
 
 These changes need Paseo 0.23, so `package.json` builds against SDK 0.23.0 (upstream: 0.11.4) and
 `paseo-plugin.json` requires `>=0.23.0`.

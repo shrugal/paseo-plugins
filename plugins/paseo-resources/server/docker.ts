@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import http from "node:http";
 import type { RpcInput } from "@getpaseo/plugin";
 import type { Container, DockerProject, DockerQuery, Snapshot, dockerActionRpc } from "../shared/contracts";
+import type { RunningContainer } from "./archive";
 import { cachedSource, type CachedSource } from "./cache";
 import { jsonLines, parseSize, run } from "./exec";
 
@@ -139,6 +140,12 @@ async function inventory(): Promise<Inventory> {
     anonymousVolumes: anonymous.length,
   };
 }
+
+const RUNNING_FORMAT = `{"project":${label(PROJECT)},"workingDir":${label(WORKING_DIR)}}`;
+
+/** The Compose containers running right now, not from the cache: for a check before an archive. */
+export const runningComposeContainers = async (): Promise<RunningContainer[]> =>
+  jsonLines(await docker(["ps", "--filter", `label=${PROJECT}`, "--format", RUNNING_FORMAT], 5_000));
 
 /** `docker stats` reads every running container's cgroups: a few seconds on a busy host. */
 async function stats(): Promise<Stats> {

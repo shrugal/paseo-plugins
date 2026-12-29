@@ -1,6 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
+import {
+  useRpc,
+  useWorkspace,
+  useWorkspaces,
+  type PluginScreenProps,
+  type WorkspaceRef,
+} from "@getpaseo/plugin/client";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
@@ -16,6 +22,7 @@ import {
   type PruneTarget,
   type Snapshot,
 } from "../shared/contracts";
+import { isInside } from "../shared/paths";
 import { bytes, count, duration, memory, pct, ratio, seconds, span } from "./format";
 import {
   Button,
@@ -36,8 +43,9 @@ import {
 type Docker = Extract<Snapshot["docker"], { available: true }>;
 // null for someone who may only look: whatever would ask for or run an action isn't offered then
 type Ask = ((confirmation: Confirmation) => void) | null;
+type OpenWorkspace = ((ref: WorkspaceRef) => void) | null;
 
-export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
+export function ResourcesScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const snapshot = useRpc(snapshotRpc);
   const visible = useVisible();
   const query = useQuery({
@@ -76,6 +84,9 @@ export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
   }
 
   const ask = s.canChange ? confirm.ask : null;
+  const openWorkspace: OpenWorkspace = navigation
+    ? (ref) => navigation.openWorkspace({ workspaceId: ref.id, serverId: ref.hostId })
+    : null;
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: c.surface0 }}
@@ -105,7 +116,7 @@ export function ResourcesScreen({ theme, layout, host }: PluginScreenProps) {
       <MemoryByApp theme={theme} compact={layout.compact} s={s} />
       <Processes theme={theme} compact={layout.compact} s={s} ask={ask} />
       {s.docker.available ? (
-        <DockerSection theme={theme} hostId={host.id} d={s.docker} ask={ask} />
+        <DockerSection theme={theme} hostId={host.id} d={s.docker} ask={ask} openWorkspace={openWorkspace} />
       ) : (
         <Section theme={theme} title="Docker">
           <Text style={{ color: c.foregroundMuted }}>{s.docker.reason}</Text>
@@ -369,11 +380,13 @@ function DockerSection({
   hostId,
   d,
   ask,
+  openWorkspace,
 }: {
   theme: PluginTheme;
   hostId: string;
   d: Docker;
   ask: Ask;
+  openWorkspace: OpenWorkspace;
 }) {
   const action = useRpc(dockerActionRpc);
   const runAction = useRunAction(hostId);
@@ -545,9 +558,11 @@ function DockerSection({
               <ProjectRow
                 key={p.name}
                 theme={theme}
+                hostId={hostId}
                 p={p}
                 containers={byProject.get(p.name) ?? []}
                 ask={ask}
+                openWorkspace={openWorkspace}
               />
             ))}
           </List>
@@ -661,16 +676,77 @@ function Queries({ theme, queries }: { theme: PluginTheme; queries: DockerQuery[
   );
 }
 
+/**
+ * The workspace a Compose project was started from, which a tap opens. With nested ones it's the
+ * innermost, and with several on the same folder the one last used.
+ */
+function ProjectWorkspace({
+  theme,
+  hostId,
+  dir,
+  open,
+}: {
+  theme: PluginTheme;
+  hostId: string;
+  dir: string;
+  open(ref: WorkspaceRef): void;
+}) {
+  const [ref] = useWorkspaces({
+    hosts: [hostId],
+    where: (w) => !w.background && !w.archivingAt && isInside(w.directory, dir),
+    orderBy: (a, b) =>
+      b.directory.length - a.directory.length || (b.lastPromptAt ?? "").localeCompare(a.lastPromptAt ?? ""),
+  });
+  return ref ? <WorkspaceLink theme={theme} workspace={ref} onPress={() => open(ref)} /> : null;
+}
+
+function WorkspaceLink({
+  theme,
+  workspace,
+  onPress,
+}: {
+  theme: PluginTheme;
+  workspace: WorkspaceRef;
+  onPress(): void;
+}) {
+  const name = useWorkspace(workspace, (w) => w.name);
+  if (name === null) return null;
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={`Open workspace ${name}`}
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        alignSelf: "flex-start",
+        gap: 4,
+        opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      <Icon name="FolderOpen" size={12} color={theme.colors.accent} />
+      <Text style={{ color: theme.colors.accent, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>
+        {name}
+      </Text>
+    </Pressable>
+  );
+}
+
 function ProjectRow({
   theme,
+  hostId,
   p,
   containers,
   ask,
+  openWorkspace,
 }: {
   theme: PluginTheme;
+  hostId: string;
   p: DockerProject;
   containers: Container[];
   ask: Ask;
+  openWorkspace: OpenWorkspace;
 }) {
   const [open, setOpen] = useState(p.stale);
   const action = useRpc(dockerActionRpc);
@@ -716,10 +792,15 @@ function ProjectRow({
         >
           {open ? "▾" : "▸"}
         </Text>
-        <Text style={{ color: c.foreground, flex: 1 }} numberOfLines={1}>
-          {p.name}
-          {p.stale ? <Text style={{ color: c.statusDanger }}> stale</Text> : null}
-        </Text>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ color: c.foreground }} numberOfLines={1}>
+            {p.name}
+            {p.stale ? <Text style={{ color: c.statusDanger }}> stale</Text> : null}
+          </Text>
+          {openWorkspace && p.workingDir && !p.stale ? (
+            <ProjectWorkspace theme={theme} hostId={hostId} dir={p.workingDir} open={openWorkspace} />
+          ) : null}
+        </View>
         <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
           {summary}
           {mem ? ` · ${memory(mem)}` : ""}

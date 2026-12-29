@@ -9,8 +9,9 @@ The sidebar row shows the host's CPU and memory use. The screen adds:
   which is usually what fills swap.
 - The top processes by CPU or memory.
 - Docker: disk use by images, volumes and build cache, the running containers, and each Compose
-  project with its containers. Container sizes come on request, as working them out can keep
-  Docker busy for minutes on some storage drivers, such as btrfs.
+  project with its containers and a link to the workspace it was started from. Container sizes come
+  on request, as working them out can keep Docker busy for minutes on some storage drivers, such as
+  btrfs.
 
 Actions:
 
@@ -23,6 +24,9 @@ Actions:
 
 On a shared host, only its owners can use these actions. Collaborators who can see the host get the
 same screen without them, including the names of all processes and Compose projects on the host.
+
+Archiving a workspace warns you when that would delete a worktree whose Compose project still has
+running containers, since they keep running without it.
 
 Memory is shown in binary units, like Activity Monitor; disk and Docker sizes in decimal units,
 like Finder and Docker. A Compose project is marked stale when its containers were started from a folder that no longer
