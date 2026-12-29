@@ -31,13 +31,28 @@ Plugin sync's own settings always stay on each host.
 
 ## Setup
 
-Requires Paseo 0.19.0 or later.
+Requires Paseo 0.23.0 or later.
 
 1. Install Plugin sync on each host.
 2. On one host, open **Settings → Plugin sync** and choose **Copy** next to **This host's pairing link**.
 3. On another host, paste it under **Connect**. A `host:port` or `ssh://` address works too, and so do
-   links added in Paseo's host settings or with `paseo host add`.
+   links added in Paseo's host settings or with `paseo host add`. For a host that needs a password or an
+   invite, see **Protected hosts**.
 4. Choose which plugins and settings to sync, and follow what was sent and applied.
+
+## App approval
+
+Paseo asks on each device before it runs a plugin's app code, once per host, and asks again when that code
+changes. So after a synced install or update, expect a prompt in the app for every host that got it. Until you
+allow it, the plugin's screens stay off on that device. Its server code is already running and syncing goes on.
+Closing the prompt counts as declining; you can allow the plugin later on Paseo's **Plugins** screen.
+
+## Protected hosts
+
+Plugin sync runs on hosts with a host password or access control without further setup. To link **to** such a
+host, add it by address with its password, for example `tcp://buildbox:6767?password=…`. Its pairing link holds
+no invite, so it is not enough on its own there. The link needs owner rights: a collaborator cannot sync,
+because syncing installs plugins.
 
 ## Managing hosts
 
@@ -67,8 +82,8 @@ stay as they are. Inbound hosts show their sync state and are renamed or removed
 
 ## Data and limits
 
-- Plugin sync reads the daemon's local credential, as the `paseo` CLI does, to install plugins and save
-  other plugins' settings on its own host. It uses client calls Paseo does not publish for plugins yet,
+- Plugin sync connects to its own host over the daemon's private local socket, as the `paseo` CLI does, to
+  install plugins and save other plugins' settings. That gives it owner rights. It uses client calls Paseo does not publish for plugins yet,
   so a Paseo update can break it.
 - Installing a plugin runs its code on every linked host. Only link hosts you trust the same way.
 - A pairing link lets anyone who has it connect to the host. Share it only with your own machines.
@@ -77,4 +92,5 @@ stay as they are. Inbound hosts show their sync state and are renamed or removed
   round, and the others wait. **Sync now** retries at once.
 - Settings from a different plugin version wait until both hosts run the same version.
 - A removal is remembered for 90 days. A host that was offline for longer can bring the plugin back.
+- When Plugin sync loses the connection to Paseo on its own host, its settings screen says so until it is back.
 - State lives in `plugin-data/plugin-sync/state.json` in Paseo's home folder.

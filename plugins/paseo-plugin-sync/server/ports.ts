@@ -43,6 +43,7 @@ export interface PeerConnection {
 
 export interface PeerTransport {
   hosts(): Promise<HostInfo[]>;
+  watchHosts(onHosts: (hosts: HostInfo[]) => void): () => void;
   connect(serverId: string): Promise<PeerConnection>;
   addHost(input: { connection: string; label?: string }): Promise<string>;
   updateHost(registrationId: string, changes: HostChanges): Promise<void>;

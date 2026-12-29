@@ -251,7 +251,7 @@ function AddHost({ busy, run }: { busy: string | null; run: Run }) {
       <SettingsInput
         ref={connectionInput}
         label="Connection"
-        hint="The other host's pairing link, host:port, or ssh://. Copy a pairing link on the other host below, or run paseo pair there."
+        hint="The other host's pairing link, host:port, or ssh://. Copy a pairing link on the other host below, or run paseo pair there. If that host needs a password or an invite, use its address: tcp://host:port?password=…"
         placeholder="Pairing link or host:port"
         disabled={busy === "add"}
         onChangeText={setConnection}

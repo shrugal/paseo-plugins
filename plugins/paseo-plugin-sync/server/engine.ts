@@ -22,7 +22,7 @@ import { cleanMessage, describeFailure, retryDelay, type FailureKind } from "./f
 import type { Digest, Replica } from "./replica";
 
 const RESCAN_MS = 5 * 60_000;
-const HOSTS_MS = 15_000;
+const RELINK_MS = 15_000;
 const RETRY_MS = 10_000;
 const DEBOUNCE_MS = 250;
 const TOMBSTONE_MS = 90 * 86_400_000;
@@ -88,6 +88,7 @@ export class SyncEngine {
   private retry: ReturnType<typeof setTimeout> | null = null;
   private timers: ReturnType<typeof setInterval>[] = [];
   private stopWatching: (() => void) | null = null;
+  private stopWatchingHosts: (() => void) | null = null;
   private stopped = false;
 
   constructor(options: EngineOptions) {
@@ -104,15 +105,21 @@ export class SyncEngine {
 
   start(): void {
     this.stopWatching = this.local.watch(() => this.schedule());
-    this.timers.push(setInterval(() => this.schedule(), RESCAN_MS));
-    this.timers.push(setInterval(() => void this.refreshHosts(), HOSTS_MS));
+    this.stopWatchingHosts = this.transport?.watchHosts((hosts) => this.updateHosts(hosts)) ?? null;
+    this.timers.push(
+      setInterval(() => {
+        this.schedule();
+        void this.refreshHosts();
+      }, RESCAN_MS),
+    );
+    this.timers.push(setInterval(() => this.updateHosts(this.hosts), RELINK_MS));
     this.schedule(0);
-    void this.refreshHosts();
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
     this.stopWatching?.();
+    this.stopWatchingHosts?.();
     for (const timer of this.timers) clearInterval(timer);
     if (this.pendingCycle) clearTimeout(this.pendingCycle);
     if (this.retry) clearTimeout(this.retry);
@@ -332,6 +339,9 @@ export class SyncEngine {
         this.emitStatus();
         try {
           await this.local.apply(entry, view, scope);
+          if (parseKey(entry.key)?.type === "settings") {
+            this.replica.applied(entry.key, scope.apply(entry.key, entry.value, view.values.get(entry.key)));
+          }
           this.failures.delete(entry.key);
           applied += 1;
           this.note(`Applied ${describe([entry], view)}`, "good");
@@ -398,12 +408,16 @@ export class SyncEngine {
 
   private async refreshHosts(): Promise<void> {
     if (!this.transport || this.stopped) return;
-    let hosts: HostInfo[];
     try {
-      hosts = await this.transport.hosts();
+      this.updateHosts(await this.transport.hosts());
     } catch {
       return;
     }
+  }
+
+  /** Links to the hosts that should sync and drops the others. Links that failed are tried again. */
+  private updateHosts(hosts: HostInfo[]): void {
+    if (this.stopped) return;
     this.hosts = hosts;
     const wanted = new Map<string, HostInfo>();
     for (const host of hosts) {

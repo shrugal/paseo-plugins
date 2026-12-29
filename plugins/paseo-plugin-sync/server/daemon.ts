@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { exchangeRpc, feedSubscription, PLUGIN_ID, pushRpc, type Peer } from "../shared/contract";
 import type { Entry } from "./entries";
 import type { UpdateSelection } from "./plan";
 import type { HostChanges, HostInfo, PeerConnection, PeerTransport } from "./ports";
 import type { Digest } from "./replica";
 import type { ListedPlugin } from "./snapshot";
+
+const DAEMON_FILE = "paseo.pid";
+const WORKER_FILE = "worker-owner-endpoint.json";
 
 export interface RawMessage {
   type: string;
@@ -64,6 +66,7 @@ export interface DaemonClientLike {
   invokePluginRpc(pluginId: string, method: string, input: unknown): Promise<unknown>;
   observePluginRpc(pluginId: string, method: string, input: unknown): OwnedSubscriptionLike;
   listHosts(): Promise<HostDirectory>;
+  observeHosts(): OwnedSubscriptionLike;
   addHost(input: { connection: string; label?: string }): Promise<HostSummary>;
   updateHost(registrationId: string, patch: HostChanges): Promise<HostSummary>;
   removeHost(registrationId: string): Promise<void>;
@@ -75,7 +78,6 @@ interface ClientConfig {
   url?: string;
   clientId: string;
   clientType: "cli";
-  localCredential?: () => Promise<string | undefined>;
   transportFactory?: unknown;
   reconnect: { enabled: boolean };
 }
@@ -89,13 +91,6 @@ interface ClientLibrary {
     routeId: string,
   ): unknown;
   DaemonClient: new (config: ClientConfig) => DaemonClientLike;
-}
-
-export function paseoHome(): string {
-  const configured = process.env.PASEO_HOME;
-  if (!configured) return join(homedir(), ".paseo");
-  if (configured === "~") return homedir();
-  return resolve(configured.startsWith("~/") ? join(homedir(), configured.slice(2)) : configured);
 }
 
 export function loadClientLibrary(): ClientLibrary {
@@ -115,24 +110,39 @@ export function loadClientLibrary(): ClientLibrary {
   };
 }
 
-export function listenTarget(listen: string): string {
-  const value = listen.trim();
-  if (value.startsWith("tcp://")) return value.slice("tcp://".length);
-  if (value.startsWith("/")) return `unix://${value}`;
-  if (/^\d+$/.test(value)) return `localhost:${value}`;
-  return value;
+/** The daemon's private socket or pipe. It signs in as the owner, also when the host needs a password or an invite. */
+export async function ownerEndpoint(home: string): Promise<string> {
+  const daemon = await readJson(join(home, DAEMON_FILE));
+  if (typeof daemon?.ownerEndpoint === "string") return daemon.ownerEndpoint;
+  // A supervisor older than 0.21.4 that was updated in place leaves the endpoint to its worker's file.
+  const worker = await readJson(join(home, WORKER_FILE));
+  if (daemon && worker?.supervisorPid === daemon.pid && typeof worker?.ownerEndpoint === "string") {
+    return worker.ownerEndpoint;
+  }
+  throw new Error("The Paseo daemon publishes no private local address. Restart the daemon.");
+}
+
+async function readJson(file: string): Promise<Record<string, unknown> | null> {
+  try {
+    return JSON.parse(await readFile(file, "utf8")) as Record<string, unknown> | null;
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 export async function connectLocal(library: ClientLibrary, home: string): Promise<DaemonClientLike> {
-  const state = JSON.parse(await readFile(join(home, "paseo.pid"), "utf8")) as { listen?: unknown };
-  if (typeof state.listen !== "string") throw new Error("The Paseo daemon publishes no local address");
-  const client = library.createHostClient(listenTarget(state.listen), {
+  const client = library.createHostClient(await ownerEndpoint(home), {
     clientId: `plugin-sync-${randomUUID()}`,
     clientType: "cli",
-    localCredential: async () => (await readFile(join(home, "local-credential"), "utf8")).trim(),
     reconnect: { enabled: true },
   });
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (error) {
+    await client.close().catch(() => undefined);
+    throw error;
+  }
   return client;
 }
 
@@ -146,17 +156,20 @@ export class DaemonPeerTransport implements PeerTransport {
   }
 
   async hosts(): Promise<HostInfo[]> {
-    const directory = await this.local.listHosts();
-    return directory.hosts.map((host) => ({
-      registrationId: host.registrationId,
-      serverId: host.serverId,
-      label: host.label ?? host.targetDescription,
-      target: host.targetDescription,
-      enabled: host.enabled,
-      status: host.status,
-      error: host.error?.message ?? null,
-      lastOnlineAt: host.lastOnlineAt,
-    }));
+    return hostInfos(await this.local.listHosts());
+  }
+
+  watchHosts(onHosts: (hosts: HostInfo[]) => void): () => void {
+    const subscription = this.local.observeHosts();
+    subscription.subscribe({
+      snapshot: (directory) => onHosts(hostInfos(directory as HostDirectory)),
+      update: (message) => {
+        if (message.type !== "hosts.changed") return;
+        onHosts(hostInfos((message.payload as { directory: HostDirectory }).directory));
+      },
+      error: () => undefined,
+    });
+    return () => void subscription.release().catch(() => undefined);
   }
 
   async addHost(input: { connection: string; label?: string }): Promise<string> {
@@ -199,6 +212,19 @@ export class DaemonPeerTransport implements PeerTransport {
     }
     return new DaemonPeerConnection(client);
   }
+}
+
+function hostInfos(directory: HostDirectory): HostInfo[] {
+  return directory.hosts.map((host) => ({
+    registrationId: host.registrationId,
+    serverId: host.serverId,
+    label: host.label ?? host.targetDescription,
+    target: host.targetDescription,
+    enabled: host.enabled,
+    status: host.status,
+    error: host.error?.message ?? null,
+    lastOnlineAt: host.lastOnlineAt,
+  }));
 }
 
 class DaemonPeerConnection implements PeerConnection {

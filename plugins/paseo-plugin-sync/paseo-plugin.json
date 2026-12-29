@@ -4,6 +4,6 @@
   "description": "Keeps your plugins and their settings the same on every linked host. The newest change wins.",
   "icon": "assets/icon.png",
   "requirements": {
-    "paseo": ">=0.19.0"
+    "paseo": ">=0.23.0"
   }
 }

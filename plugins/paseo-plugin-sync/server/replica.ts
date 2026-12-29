@@ -143,6 +143,11 @@ export class Replica {
     return accepted;
   }
 
+  /** Remembers settings this host just saved for an entry, so a local change right after them counts as one. */
+  applied(key: string, value: JsonValue): void {
+    this.observed.set(key, hashValue(value));
+  }
+
   pending(local: LocalSnapshot, scope: Scope): Entry[] {
     const pending: Entry[] = [];
     for (const entry of this.entries.values()) {

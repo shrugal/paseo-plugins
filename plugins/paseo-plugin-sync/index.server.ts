@@ -17,7 +17,11 @@ import type { Entry } from "./server/entries";
 import { SyncRuntime } from "./server/runtime";
 
 export default function contribute(server: PluginServerContext): PluginCleanup {
-  const runtime = new SyncRuntime(server.registerSettings(syncSettings));
+  const runtime = new SyncRuntime({
+    settings: server.registerSettings(syncSettings),
+    self: { serverId: server.host.id, label: server.host.label },
+    dataDir: server.dataDir,
+  });
   server.handle(exchangeRpc, (input) => runtime.exchange(input));
   server.handle(pushRpc, (input) => runtime.push({ from: input.from, entries: input.entries as Entry[] }));
   server.handle(feedSubscription, (input, context) => {

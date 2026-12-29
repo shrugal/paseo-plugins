@@ -1,18 +1,12 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { PluginSettings } from "@getpaseo/plugin/server";
 import type { Peer, SyncStatus } from "../shared/contract";
 import { DEFAULT_CONFIG, syncSettings, type SyncConfig } from "../shared/settings";
-import {
-  connectLocal,
-  DaemonPeerTransport,
-  loadClientLibrary,
-  paseoHome,
-  type DaemonClientLike,
-} from "./daemon";
+import { connectLocal, DaemonPeerTransport, loadClientLibrary, type DaemonClientLike } from "./daemon";
 import { SyncEngine } from "./engine";
 import type { Entry } from "./entries";
 import { DaemonLocal } from "./local";
-import type { HostChanges } from "./ports";
+import type { HostChanges, PeerTransport } from "./ports";
 import { Replica, type Digest } from "./replica";
 import { loadState, StateFile } from "./store";
 
@@ -21,8 +15,31 @@ type Settings = PluginSettings<typeof syncSettings.schema>;
 const BOOT_RETRY_MS = 1000;
 const BOOT_RETRY_MAX_MS = 30_000;
 
+export interface RuntimeOptions {
+  settings: Settings;
+  self: Peer;
+  /** This plugin's data directory, `<PASEO_HOME>/plugin-data/<pluginId>`. */
+  dataDir: string;
+  connect?: (home: string) => Promise<DaemonConnection>;
+}
+
+interface DaemonConnection {
+  client: DaemonClientLike;
+  transport: PeerTransport | null;
+}
+
+async function connectDaemon(home: string): Promise<DaemonConnection> {
+  const library = loadClientLibrary();
+  const client = await connectLocal(library, home);
+  const linksHosts = client.getLastServerInfoMessage()?.features?.connectedHosts === true;
+  return { client, transport: linksHosts ? new DaemonPeerTransport(library, client) : null };
+}
+
 export class SyncRuntime {
   private readonly settings: Settings;
+  private readonly self: Peer;
+  private readonly dataDir: string;
+  private readonly openDaemon: (home: string) => Promise<DaemonConnection>;
   private readonly listeners = new Set<(status: SyncStatus) => void>();
   private engine: SyncEngine | null = null;
   private client: DaemonClientLike | null = null;
@@ -30,10 +47,15 @@ export class SyncRuntime {
   private failure: string | null = null;
   private stopSettings: (() => void) | null = null;
   private stopEngineStatus: (() => void) | null = null;
+  private stopConnectionStatus: (() => void) | null = null;
+  private lostConnection: string | null = null;
   private stopped = false;
 
-  constructor(settings: Settings) {
-    this.settings = settings;
+  constructor(options: RuntimeOptions) {
+    this.settings = options.settings;
+    this.self = options.self;
+    this.dataDir = options.dataDir;
+    this.openDaemon = options.connect ?? connectDaemon;
   }
 
   start(): void {
@@ -49,6 +71,7 @@ export class SyncRuntime {
     this.stopped = true;
     this.stopSettings?.();
     this.stopEngineStatus?.();
+    this.stopConnectionStatus?.();
     await this.engine?.stop();
     await this.client?.close().catch(() => undefined);
   }
@@ -91,7 +114,11 @@ export class SyncRuntime {
 
   watchStatus(listener: (status: SyncStatus) => void): () => void {
     this.listeners.add(listener);
-    listener(this.engine?.status() ?? this.placeholder(this.failure ? "error" : "starting"));
+    listener(
+      this.engine
+        ? this.withConnection(this.engine.status())
+        : this.placeholder(this.failure ? "error" : "starting"),
+    );
     return () => this.listeners.delete(listener);
   }
 
@@ -114,29 +141,44 @@ export class SyncRuntime {
   private async connect(): Promise<void> {
     const state = await this.settings.read();
     if (state.status === "ready") this.config = state.values;
-    const home = paseoHome();
-    const library = loadClientLibrary();
-    const client = await connectLocal(library, home);
+    const home = dirname(dirname(this.dataDir));
+    const { client, transport } = await this.openDaemon(home);
+    if (this.stopped) {
+      await client.close().catch(() => undefined);
+      return;
+    }
     this.client = client;
-    if (this.stopped) return;
-    const connectedHosts = client.getLastServerInfoMessage()?.features?.connectedHosts === true;
-    const directory = await client.listHosts();
-    const self = { serverId: directory.self.serverId, label: directory.self.label };
-    const replica = new Replica(
-      await loadState(join(home, "plugin-data", "plugin-sync", "state.json"), self.serverId),
-    );
+    const stateFile = join(this.dataDir, "state.json");
     const engine = new SyncEngine({
-      self,
-      replica,
+      self: this.self,
+      replica: new Replica(await loadState(stateFile, this.self.serverId)),
       local: new DaemonLocal(client, join(home, "plugin-settings")),
-      transport: connectedHosts ? new DaemonPeerTransport(library, client) : null,
-      store: new StateFile(join(home, "plugin-data", "plugin-sync", "state.json")),
+      transport,
+      store: new StateFile(stateFile),
       config: this.config,
     });
     if (this.stopped) return;
     this.engine = engine;
-    this.stopEngineStatus = engine.watchStatus((status) => this.publish(status));
+    this.stopEngineStatus = engine.watchStatus((status) => this.publish(this.withConnection(status)));
+    this.stopConnectionStatus = client.subscribeConnectionStatus((state) => this.connectionChanged(state));
     engine.start();
+  }
+
+  private connectionChanged(state: { status: string; reason?: string }): void {
+    if (this.stopped || !this.engine) return;
+    if (state.status === "disconnected") {
+      this.lostConnection = `Lost the connection to Paseo on this host${state.reason ? ` (${state.reason})` : ""}. Reconnecting…`;
+    } else if (state.status === "connected" && this.lostConnection) {
+      this.lostConnection = null;
+      void this.engine.sync().catch(() => undefined);
+    } else {
+      return;
+    }
+    this.publish(this.withConnection(this.engine.status()));
+  }
+
+  private withConnection(status: SyncStatus): SyncStatus {
+    return this.lostConnection ? { ...status, state: "error", error: this.lostConnection } : status;
   }
 
   private ready(): SyncEngine {

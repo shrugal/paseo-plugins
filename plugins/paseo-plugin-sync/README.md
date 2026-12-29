@@ -17,8 +17,8 @@ the newest change winning. See [OVERVIEW.md](OVERVIEW.md) for what it does and i
 | `server/engine.ts`    | Work queue, peer links, broadcasting and status                                                 |
 | `server/failures.ts`  | Tells network failures, waits and errors apart, and the retry delay for each                    |
 | `server/local.ts`     | Applies entries through the local daemon                                                        |
-| `server/daemon.ts`    | Loads the daemon's own client library, connects locally and to linked hosts                     |
-| `server/runtime.ts`   | Starts the engine once the daemon connection is up                                              |
+| `server/daemon.ts`    | Loads the daemon's own client library, connects to it privately and to hosts                    |
+| `server/runtime.ts`   | Starts the engine once the daemon is connected, reports a lost connection                       |
 | `shared/contract.ts`  | Peer RPCs, the `sync.feed` and `sync.status` subscriptions, host management RPCs                |
 | `shared/errors.ts`    | Strips request details from error messages                                                      |
 | `shared/settings.ts`  | The plugin's own host settings                                                                  |

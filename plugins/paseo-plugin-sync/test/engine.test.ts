@@ -95,6 +95,7 @@ class Network {
   readonly registrations = new Map<string, Registration[]>();
   readonly online = new Set<string>();
   readonly open = new Set<FakeConnection>();
+  readonly watchers = new Set<() => void>();
   private next = 0;
 
   link(from: string, to: string, label: string | null = null): string {
@@ -110,22 +111,29 @@ class Network {
       if (!registration) throw new Error(`Unknown host ${registrationId}`);
       return registration;
     };
+    const hosts = (): HostInfo[] =>
+      own().map((registration) => ({
+        registrationId: registration.registrationId,
+        serverId: registration.serverId,
+        label: registration.label ?? registration.serverId,
+        target: `fake://${registration.serverId}`,
+        enabled: registration.enabled,
+        status: !registration.enabled
+          ? "disabled"
+          : this.online.has(registration.serverId)
+            ? "online"
+            : "offline",
+        error: null,
+        lastOnlineAt: null,
+      }));
     return {
-      hosts: async (): Promise<HostInfo[]> =>
-        own().map((registration) => ({
-          registrationId: registration.registrationId,
-          serverId: registration.serverId,
-          label: registration.label ?? registration.serverId,
-          target: `fake://${registration.serverId}`,
-          enabled: registration.enabled,
-          status: !registration.enabled
-            ? "disabled"
-            : this.online.has(registration.serverId)
-              ? "online"
-              : "offline",
-          error: null,
-          lastOnlineAt: null,
-        })),
+      hosts: async () => hosts(),
+      watchHosts: (onHosts) => {
+        const watcher = () => onHosts(hosts());
+        this.watchers.add(watcher);
+        queueMicrotask(watcher);
+        return () => this.watchers.delete(watcher);
+      },
       connect: async (peer: string): Promise<PeerConnection> => {
         const engine = this.engines.get(peer);
         if (!engine || !this.online.has(peer)) throw new Error(`${peer} is offline`);
@@ -149,6 +157,11 @@ class Network {
       },
       pairingLink: async () => ({ url: `fake://${serverId}`, relayEnabled: false }),
     };
+  }
+
+  connect(serverId: string): void {
+    this.online.add(serverId);
+    for (const watcher of this.watchers) watcher();
   }
 
   disconnect(serverId: string): void {
@@ -249,8 +262,15 @@ function linkTo(engine: SyncEngine, peer: string) {
   return engine.status().hosts.find((candidate) => candidate.serverId === peer)?.sync ?? null;
 }
 
+/** Waits for the link and the first scan, so a change made next counts as a change, not as the existing setup. */
 async function online(engine: SyncEngine, peer: string): Promise<void> {
   await eventually(() => assert.equal(linkTo(engine, peer)?.status, "online"));
+  await engine.sync();
+}
+
+/** Waits until both hosts have scanned what they started with and applied it to each other. */
+async function settled(...engines: SyncEngine[]): Promise<void> {
+  for (let round = 0; round < 2; round += 1) for (const engine of engines) await engine.sync();
 }
 
 test("a plugin and its settings installed on one host appear on the other", async () => {
@@ -281,6 +301,7 @@ test("each settings group lists every field name it knows for the field picker",
   a.engine.start();
   b.engine.start();
   await online(a.engine, "b");
+  await settled(a.engine, b.engine);
 
   a.local.set(DEMO_SETTINGS, settings({ theme: "dark", font: "mono" }));
   await eventually(() => {
@@ -444,6 +465,7 @@ test("settings from another plugin version wait and say why", async () => {
   a.engine.start();
   b.engine.start();
   await online(a.engine, "b");
+  await settled(a.engine, b.engine);
 
   a.local.set(DEMO_SETTINGS, settings({ theme: "light" }, 2));
   await eventually(() => {
@@ -452,6 +474,45 @@ test("settings from another plugin version wait and say why", async () => {
     assert.equal(status?.note?.tone, "waiting");
   });
   assert.deepEqual(b.local.values.get(DEMO_SETTINGS), settings({ theme: "dark" }, 1));
+});
+
+test("a change made right after a plugin's first synced settings is kept", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  a.local.values.set(DEMO, gitPlugin("r1"));
+  b.local.values.set(DEMO, gitPlugin("r1"));
+  network.link("a", "b");
+  a.engine.start();
+  b.engine.start();
+  await online(a.engine, "b");
+  await settled(a.engine, b.engine);
+
+  const apply = b.local.apply.bind(b.local);
+  b.local.apply = async (entry, view, scope) => {
+    await apply(entry, view, scope);
+    b.local.apply = apply;
+    b.local.set(DEMO_SETTINGS, settings({ theme: "blue" }));
+  };
+  a.local.set(DEMO_SETTINGS, settings({ theme: "dark" }));
+  await eventually(() => {
+    assert.deepEqual(a.local.values.get(DEMO_SETTINGS), settings({ theme: "blue" }));
+    assert.deepEqual(b.local.values.get(DEMO_SETTINGS), settings({ theme: "blue" }));
+  });
+});
+
+test("a host that comes online is linked as soon as Paseo reports it", async () => {
+  const network = new Network();
+  const a = host(network, "a");
+  const b = host(network, "b");
+  network.online.delete("b");
+  network.link("a", "b");
+  a.engine.start();
+  b.engine.start();
+  await eventually(() => assert.equal(linkTo(a.engine, "b")?.status, "offline"));
+
+  network.connect("b");
+  await online(a.engine, "b");
 });
 
 test("a host with sync off refuses, and the other host shows it", async () => {
