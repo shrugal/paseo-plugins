@@ -24,9 +24,9 @@ test('settings drafts normalize input and report each invalid field', () => {
   const normalized = fromDrafts([{ ...python, path: './src/', languages: [{ key: 'a', extension: '.PY', language: ' python ' }, { key: 'b', extension: '', language: '' }], args: [{ key: 'c', value: '' }] }]);
   assert.deepEqual(normalized.values?.servers.python, { path: 'src', command: 'pyright', args: [], languages: { py: 'python' } });
   const { values, errors } = fromDrafts([
-    { ...python, command: ' ', initializationOptions: '[1]', settings: '{' },
-    { ...typescript, name: 'python', path: '../outside', languages: [{ key: 'd', extension: 'ts!', language: 'typescript' }] },
     { ...presetDraft('ty', []), key: 'ty' },
+    { ...typescript, name: 'python', path: '../outside', languages: [{ key: 'd', extension: 'ts!', language: 'typescript' }] },
+    { ...python, command: ' ', initializationOptions: '[1]', settings: '{' },
   ]);
   assert.equal(values, undefined);
   assert.match(errors[`${python.key}.command`], /command/);
@@ -36,6 +36,13 @@ test('settings drafts normalize input and report each invalid field', () => {
   assert.match(errors[`${typescript.key}.path`], /inside the workspace/);
   assert.match(errors[`${typescript.key}.languages`], /not a file extension/);
   assert.match(errors['ty.languages'], /already covers/);
+});
+
+test('the Lua template is valid and saved servers keep the order of the list', () => {
+  const drafts = toDrafts(defaultServers.schema.parse({ servers: { python: { command: 'pyright', languages: { py: 'python' } } } }));
+  const { values } = fromDrafts([presetDraft('lua', drafts), ...drafts]);
+  assert.deepEqual(Object.keys(values!.servers), ['lua', 'python']);
+  assert.deepEqual(values!.servers.lua, { path: '.', command: 'lua-language-server', args: [], languages: { lua: 'lua' } });
 });
 
 test('imported JSON merges into the drafts by name', () => {
@@ -51,8 +58,8 @@ test('imported JSON merges into the drafts by name', () => {
   } }), drafts);
   assert.ok(!('error' in imported));
   assert.deepEqual([imported.added, imported.replaced, imported.removed], [1, 1, 1]);
-  assert.deepEqual(imported.drafts.map(draft => draft.name), ['python', 'go', 'typescript']);
-  assert.equal(imported.drafts[1], drafts[2]);
+  assert.deepEqual(imported.drafts.map(draft => draft.name), ['typescript', 'python', 'go']);
+  assert.equal(imported.drafts[2], drafts[2]);
   assert.deepEqual(fromDrafts(imported.drafts).values?.servers.python, { path: '.', command: 'basedpyright-langserver', args: ['--stdio'], languages: { py: 'python' }, settings: { 'basedpyright.analysis.typeCheckingMode': 'strict' } });
   for (const [text, message] of [['', /Paste/], ['{', /not valid JSON/], ['{"python":{}}', /format of \.paseo\/lsp\.json/], ['{"servers":{}}', /no servers/], ['{"servers":{"python":{"command":"pyright"}}}', /^servers\.python\.languages:/], ['{"servers":{"pyright":{"command":"pyright","languages":{"py":"python"}}}}', /^Not imported: pyright: "python" already covers/]] as const) {
     const result = importDrafts(text, drafts);

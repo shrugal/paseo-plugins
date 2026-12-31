@@ -9,10 +9,13 @@ type Colors = PluginSurfaceProps['theme']['colors'];
 type Draft = { revision: string; servers: ServerDraft[]; dirty: boolean; version: number; generation: number };
 
 const INTRO = `Default servers apply to every workspace on this host that has no ${CONFIG_FILE}; a workspace with one uses only its own servers. A default whose path a workspace lacks does not apply there. A workspace's ${LOCAL_FILE} can change or turn off these servers by name, as it can those of ${CONFIG_FILE}.`;
-const IMPORT = `Paste servers in the format of ${CONFIG_FILE}. A server replaces the one of the same name, null removes it, and other names are added.`;
+const IMPORT = `Paste servers in the format of ${CONFIG_FILE}. A server replaces the one of the same name, null removes it, and other names are added at the top.`;
 
-function styles(colors: Colors) {
+function styles(colors: Colors, compact: boolean) {
   return {
+    boxes: { paddingHorizontal: compact ? 8 : 16, paddingBottom: 12, gap: compact ? 16 : 24 },
+    header: { paddingHorizontal: 16, paddingVertical: 12, backgroundColor: colors.surface2 },
+    title: { color: colors.foreground, fontSize: 18, fontWeight: '600' as const },
     block: { paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
     label: { color: colors.foreground, fontSize: 14 },
     hint: { color: colors.foregroundMuted, fontSize: 12 },
@@ -26,6 +29,14 @@ function styles(colors: Colors) {
 }
 type Styles = ReturnType<typeof styles>;
 
+// A bordered card with a heading. Paseo 0.23 puts the whole screen in one card and draws the cards directly in it without
+// a border, so LspSettings nests these one card deeper.
+function Box({ title, children, s }: { title: string; children: ReactNode; s: Styles }) {
+  return <SettingsCard>
+    <View style={s.header}><Text accessibilityRole="header" style={s.title}>{title}</Text></View>
+    {children}
+  </SettingsCard>;
+}
 // A full-width row for editors that do not fit beside a label.
 function Block({ label, hint, error, children, s }: { label: string; hint?: string; error?: string; children: ReactNode; s: Styles }) {
   return <View style={s.block}>
@@ -49,40 +60,38 @@ function Add({ label, onPress, s, colors }: { label: string; onPress(): void; s:
 function ServerCard({ server, generation, errors, change, remove, s, colors }: { server: ServerDraft; generation: number; errors: Record<string, string>; change(update: (server: ServerDraft) => ServerDraft): void; remove(): void; s: Styles; colors: Colors }) {
   const id = `${generation}-${server.key}`;
   const error = (field: string) => errors[`${server.key}.${field}`];
-  return <SettingsSection title={server.name.trim() || 'Unnamed server'}>
-    <SettingsCard>
-      <SettingsInput key={`${id}-name`} label="Name" hint={`The server's key, which ${LOCAL_FILE} uses to change or turn off this server.`} initialValue={server.name} placeholder="python" error={error('name')} onChangeText={name => change(item => ({ ...item, name }))} />
-      <SettingsInput key={`${id}-command`} label="Command" hint="An executable on the daemon host, on its PATH or as a path." initialValue={server.command} placeholder="basedpyright-langserver" error={error('command')} onChangeText={command => change(item => ({ ...item, command }))} />
-      <SettingsInput key={`${id}-path`} label="Path" hint="The workspace directory the server covers, runs in and uses as its root. Empty is the workspace root." initialValue={server.path} placeholder="." error={error('path')} onChangeText={path => change(item => ({ ...item, path }))} />
-      <Block label="Arguments" hint="One argument per field, passed as is." s={s}>
-        {server.args.map((row, index) => <View key={row.key} style={s.line}>
-          <TextInput accessibilityLabel={`Argument ${index + 1}`} style={s.input} value={row.value} autoCapitalize="none" autoCorrect={false}
-            onChangeText={value => change(item => ({ ...item, args: item.args.map(arg => arg.key === row.key ? { ...arg, value } : arg) }))} />
-          <Remove label={`Remove argument ${index + 1}`} colors={colors} onPress={() => change(item => ({ ...item, args: item.args.filter(arg => arg.key !== row.key) }))} />
-        </View>)}
-        <Add label="Add argument" s={s} colors={colors} onPress={() => change(item => ({ ...item, args: [...item.args, { key: newKey(), value: '' }] }))} />
-      </Block>
-      <Block label="File extensions" hint="Each extension and the LSP language ID the server receives for it." error={error('languages')} s={s}>
-        {server.languages.map(row => <View key={row.key} style={s.line}>
-          <TextInput accessibilityLabel="File extension" placeholder="py" style={s.input} value={row.extension} autoCapitalize="none" autoCorrect={false}
-            onChangeText={extension => change(item => ({ ...item, languages: item.languages.map(entry => entry.key === row.key ? { ...entry, extension } : entry) }))} />
-          <TextInput accessibilityLabel="Language ID" placeholder="python" style={s.input} value={row.language} autoCapitalize="none" autoCorrect={false}
-            onChangeText={language => change(item => ({ ...item, languages: item.languages.map(entry => entry.key === row.key ? { ...entry, language } : entry) }))} />
-          <Remove label={`Remove ${row.extension || 'extension'}`} colors={colors} onPress={() => change(item => ({ ...item, languages: item.languages.filter(entry => entry.key !== row.key) }))} />
-        </View>)}
-        <Add label="Add extension" s={s} colors={colors} onPress={() => change(item => ({ ...item, languages: [...item.languages, { key: newKey(), extension: '', language: '' }] }))} />
-      </Block>
-      <Block label="Initialization options" hint="A JSON object sent with the initialize request." error={error('initializationOptions')} s={s}>
-        <TextInput accessibilityLabel="Initialization options" style={[s.input, s.code]} value={server.initializationOptions} multiline autoCapitalize="none" autoCorrect={false} placeholder="{}"
-          onChangeText={initializationOptions => change(item => ({ ...item, initializationOptions }))} />
-      </Block>
-      <Block label="Server settings" hint="A JSON object the server reads through workspace/configuration. Its keys depend on the server, such as basedpyright.analysis.typeCheckingMode." error={error('settings')} s={s}>
-        <TextInput accessibilityLabel="Server settings" style={[s.input, s.code]} value={server.settings} multiline autoCapitalize="none" autoCorrect={false} placeholder="{}"
-          onChangeText={settings => change(item => ({ ...item, settings }))} />
-      </Block>
-      <SettingsAction label="Remove this server" actionLabel="Remove" onPress={remove} />
-    </SettingsCard>
-  </SettingsSection>;
+  return <Box title={server.name.trim() || 'Unnamed server'} s={s}>
+    <SettingsInput key={`${id}-name`} label="Name" hint={`The server's key, which ${LOCAL_FILE} uses to change or turn off this server.`} initialValue={server.name} placeholder="python" error={error('name')} onChangeText={name => change(item => ({ ...item, name }))} />
+    <SettingsInput key={`${id}-command`} label="Command" hint="An executable on the daemon host, on its PATH or as a path." initialValue={server.command} placeholder="basedpyright-langserver" error={error('command')} onChangeText={command => change(item => ({ ...item, command }))} />
+    <SettingsInput key={`${id}-path`} label="Path" hint="The workspace directory the server covers, runs in and uses as its root. Empty is the workspace root." initialValue={server.path} placeholder="." error={error('path')} onChangeText={path => change(item => ({ ...item, path }))} />
+    <Block label="Arguments" hint="One argument per field, passed as is." s={s}>
+      {server.args.map((row, index) => <View key={row.key} style={s.line}>
+        <TextInput accessibilityLabel={`Argument ${index + 1}`} style={s.input} value={row.value} autoCapitalize="none" autoCorrect={false}
+          onChangeText={value => change(item => ({ ...item, args: item.args.map(arg => arg.key === row.key ? { ...arg, value } : arg) }))} />
+        <Remove label={`Remove argument ${index + 1}`} colors={colors} onPress={() => change(item => ({ ...item, args: item.args.filter(arg => arg.key !== row.key) }))} />
+      </View>)}
+      <Add label="Add argument" s={s} colors={colors} onPress={() => change(item => ({ ...item, args: [...item.args, { key: newKey(), value: '' }] }))} />
+    </Block>
+    <Block label="File extensions" hint="Each extension and the LSP language ID the server receives for it." error={error('languages')} s={s}>
+      {server.languages.map(row => <View key={row.key} style={s.line}>
+        <TextInput accessibilityLabel="File extension" placeholder="py" style={s.input} value={row.extension} autoCapitalize="none" autoCorrect={false}
+          onChangeText={extension => change(item => ({ ...item, languages: item.languages.map(entry => entry.key === row.key ? { ...entry, extension } : entry) }))} />
+        <TextInput accessibilityLabel="Language ID" placeholder="python" style={s.input} value={row.language} autoCapitalize="none" autoCorrect={false}
+          onChangeText={language => change(item => ({ ...item, languages: item.languages.map(entry => entry.key === row.key ? { ...entry, language } : entry) }))} />
+        <Remove label={`Remove ${row.extension || 'extension'}`} colors={colors} onPress={() => change(item => ({ ...item, languages: item.languages.filter(entry => entry.key !== row.key) }))} />
+      </View>)}
+      <Add label="Add extension" s={s} colors={colors} onPress={() => change(item => ({ ...item, languages: [...item.languages, { key: newKey(), extension: '', language: '' }] }))} />
+    </Block>
+    <Block label="Initialization options" hint="A JSON object sent with the initialize request." error={error('initializationOptions')} s={s}>
+      <TextInput accessibilityLabel="Initialization options" style={[s.input, s.code]} value={server.initializationOptions} multiline autoCapitalize="none" autoCorrect={false} placeholder="{}"
+        onChangeText={initializationOptions => change(item => ({ ...item, initializationOptions }))} />
+    </Block>
+    <Block label="Server settings" hint="A JSON object the server reads through workspace/configuration. Its keys depend on the server, such as basedpyright.analysis.typeCheckingMode." error={error('settings')} s={s}>
+      <TextInput accessibilityLabel="Server settings" style={[s.input, s.code]} value={server.settings} multiline autoCapitalize="none" autoCorrect={false} placeholder="{}"
+        onChangeText={settings => change(item => ({ ...item, settings }))} />
+    </Block>
+    <SettingsAction label="Remove this server" actionLabel="Remove" onPress={remove} />
+  </Box>;
 }
 
 const AUTOSAVE_MS = 1000;
@@ -90,7 +99,7 @@ const AUTOSAVE_MS = 1000;
 export function LspSettings({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(defaultServers);
   const toast = useToast();
-  const s = useMemo(() => styles(theme.colors), [theme]);
+  const s = useMemo(() => styles(theme.colors, layout.compact), [theme, layout.compact]);
   const [draft, setDraft] = useState<Draft>();
   const [preset, setPreset] = useState(presets[0].id);
   const [attempted, setAttempted] = useState(false);
@@ -165,27 +174,29 @@ export function LspSettings({ theme, layout }: PluginSurfaceProps) {
         ? <SettingsRow label="Not saved" hint={attempted ? `Fix the ${problems === 1 ? 'marked field' : `${problems} marked fields`}; changes save once every field is valid.` : 'Changes save once every field is valid.'} error={result.errors.form} />
         : <SettingsRow label={draft.dirty || settings.saving ? 'Saving…' : 'All changes saved'} hint={count} />;
 
-  return <View style={{ gap: layout.compact ? 16 : 24 }}>
-    <SettingsSection title="Default servers" info={INTRO}>
-      <SettingsCard>
+  return <SettingsSection title="Default servers" info={INTRO}>
+    <SettingsCard>
+      <View>
         {status}
-        <SettingsSelect label="Start from" value={preset} options={presets.map(item => ({ label: item.label, value: item.id }))} onValueChange={setPreset} />
-        <SettingsAction label="Add a server" hint="It is added below. Every field can be changed afterwards." actionLabel="Add" onPress={() => edit(servers => [...servers, presetDraft(preset, servers)])} />
-      </SettingsCard>
-    </SettingsSection>
-    {draft.servers.length ? null : <Text style={[s.hint, { paddingHorizontal: 4 }]}>{`No default servers yet. Each workspace needs its own ${CONFIG_FILE} until you add one above.`}</Text>}
-    {draft.servers.map(server => <ServerCard key={server.key} server={server} generation={draft.generation} errors={errors} s={s} colors={theme.colors}
-      change={update => edit(servers => servers.map(item => item.key === server.key ? update(item) : item))}
-      remove={() => edit(servers => servers.filter(item => item.key !== server.key))} />)}
-    <SettingsSection title="Export and import JSON">
-      <SettingsCard>
-        <SettingsAction label="Export as JSON" hint={`Copies these servers as a ${CONFIG_FILE} file, for a workspace that needs its own copy.`} actionLabel="Copy" onPress={() => void copy()} />
-        <Block label="Import as JSON" hint={IMPORT} error={importError} s={s}>
-          <TextInput accessibilityLabel="Import as JSON" style={[s.input, s.code]} value={pasted} multiline autoCapitalize="none" autoCorrect={false} placeholder={'{ "servers": { … } }'}
-            onChangeText={text => { setPasted(text); setImportError(undefined); }} />
-        </Block>
-        <SettingsAction label="Merge into the servers above" actionLabel="Import" disabled={!pasted.trim()} onPress={importJson} />
-      </SettingsCard>
-    </SettingsSection>
-  </View>;
+        <View style={s.boxes}>
+          <Box title="Add a server" s={s}>
+            <SettingsSelect label="Start from" value={preset} options={presets.map(item => ({ label: item.label, value: item.id }))} onValueChange={setPreset} />
+            <SettingsAction label="Add to the list" hint="It is added at the top. Every field can be changed afterwards." actionLabel="Add" onPress={() => edit(servers => [presetDraft(preset, servers), ...servers])} />
+          </Box>
+          {draft.servers.length ? null : <Text style={[s.hint, { paddingHorizontal: 4 }]}>{`No default servers yet. Each workspace needs its own ${CONFIG_FILE} until you add one above.`}</Text>}
+          {draft.servers.map(server => <ServerCard key={server.key} server={server} generation={draft.generation} errors={errors} s={s} colors={theme.colors}
+            change={update => edit(servers => servers.map(item => item.key === server.key ? update(item) : item))}
+            remove={() => edit(servers => servers.filter(item => item.key !== server.key))} />)}
+          <Box title="Export and import JSON" s={s}>
+            <SettingsAction label="Export as JSON" hint={`Copies these servers as a ${CONFIG_FILE} file, for a workspace that needs its own copy.`} actionLabel="Copy" onPress={() => void copy()} />
+            <Block label="Import as JSON" hint={IMPORT} error={importError} s={s}>
+              <TextInput accessibilityLabel="Import as JSON" style={[s.input, s.code]} value={pasted} multiline autoCapitalize="none" autoCorrect={false} placeholder={'{ "servers": { … } }'}
+                onChangeText={text => { setPasted(text); setImportError(undefined); }} />
+            </Block>
+            <SettingsAction label="Merge into the servers above" actionLabel="Import" disabled={!pasted.trim()} onPress={importJson} />
+          </Box>
+        </View>
+      </View>
+    </SettingsCard>
+  </SettingsSection>;
 }

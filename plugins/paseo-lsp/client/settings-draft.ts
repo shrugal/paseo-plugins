@@ -24,6 +24,7 @@ export const presets: { id: string; label: string; name: string; server: Partial
   { id: 'basedpyright', label: 'Python: basedpyright', name: 'python', server: { command: 'basedpyright-langserver', args: ['--stdio'], languages: { py: 'python', pyi: 'python' } } },
   { id: 'ty', label: 'Python: ty', name: 'python', server: { command: 'ty', args: ['server'], languages: { py: 'python', pyi: 'python' } } },
   { id: 'typescript', label: 'TypeScript: typescript-language-server', name: 'typescript', server: { command: 'typescript-language-server', args: ['--stdio'], languages: { ts: 'typescript', tsx: 'typescriptreact', js: 'javascript', jsx: 'javascriptreact' }, initializationOptions: { tsserver: { useSyntaxServer: 'never' } } } },
+  { id: 'lua', label: 'Lua: lua-language-server', name: 'lua', server: { command: 'lua-language-server', languages: { lua: 'lua' } } },
   { id: 'empty', label: 'Empty server', name: 'server', server: {} },
 ];
 // A preset's name gets a number when the draft already uses it.
@@ -45,13 +46,14 @@ function object(text: string, label: string): Record<string, unknown> | undefine
   } catch (error) { return new Error(`${label} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
-// Errors are keyed by `${draft.key}.${field}` so each row can show its own message.
+// Errors are keyed by `${draft.key}.${field}` so each row can show its own message. New servers come first, so drafts are
+// checked from the last one up: a server that clashes with an older one gets the error itself.
 export function fromDrafts(drafts: ServerDraft[]): { values?: DefaultServers; errors: DraftErrors } {
   const errors: DraftErrors = {};
   const servers: Record<string, Profile> = {};
   const names = new Set<string>();
   const scopes: { name: string; scope: string; extensions: string[] }[] = [];
-  for (const draft of drafts) {
+  for (const draft of [...drafts].reverse()) {
     const name = draft.name.trim(), path = scopeOf(draft.path);
     if (!name) errors[`${draft.key}.name`] = 'Enter a name.';
     else if (names.has(name)) errors[`${draft.key}.name`] = `Another server is already named "${name}".`;
@@ -82,14 +84,14 @@ export function fromDrafts(drafts: ServerDraft[]): { values?: DefaultServers; er
     };
   }
   if (Object.keys(errors).length) return { errors };
-  const parsed = defaultServers.schema.safeParse({ servers });
+  const parsed = defaultServers.schema.safeParse({ servers: Object.fromEntries(Object.entries(servers).reverse()) });
   if (!parsed.success) return { errors: { form: parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('\n') } };
   return { values: parsed.data, errors };
 }
 
 // Pasted servers in the shape of .paseo/lsp.json merge by name: a server replaces the draft of the same name in its
-// place, null removes it, and other names are added at the end. The merged servers are validated as a whole, so an
-// import that would leave them unsaveable changes nothing.
+// place, null removes it, and other names are added at the top, in their order. The merged servers are validated as a
+// whole, so an import that would leave them unsaveable changes nothing.
 export type Imported = { drafts: ServerDraft[]; added: number; replaced: number; removed: number };
 export function importDrafts(text: string, drafts: ServerDraft[]): Imported | { error: string } {
   if (!text.trim()) return { error: 'Paste the JSON to import.' };
@@ -101,19 +103,21 @@ export function importDrafts(text: string, drafts: ServerDraft[]): Imported | { 
   if (!parsed.success) return { error: parsed.error.issues.map(issue => `${issue.path.join('.') || 'JSON'}: ${issue.message}`).join('\n') };
   const entries = Object.entries(parsed.data.servers);
   if (!entries.length) return { error: 'The JSON has no servers to import.' };
-  let next = drafts, added = 0, replaced = 0, removed = 0;
+  let next = drafts, replaced = 0, removed = 0;
+  const added: ServerDraft[] = [];
   for (const [name, server] of entries) {
     const index = next.findIndex(draft => draft.name.trim() === name.trim());
     if (!server) { if (index >= 0) { next = next.filter((_, at) => at !== index); removed++; } continue; }
-    if (index < 0) { next = [...next, serverDraft(name, server)]; added++; }
+    if (index < 0) added.push(serverDraft(name, server));
     else { next = next.map((draft, at) => at === index ? serverDraft(name, server) : draft); replaced++; }
   }
+  next = [...added, ...next];
   const { values, errors } = fromDrafts(next);
   if (!values) {
     const names = new Map(next.map(draft => [draft.key, draft.name.trim() || 'Unnamed server']));
     return { error: `Not imported: ${Object.entries(errors).map(([key, message]) => key === 'form' ? message : `${names.get(key.split('.')[0])}: ${message}`).join('\n')}` };
   }
-  return { drafts: next, added, replaced, removed };
+  return { drafts: next, added: added.length, replaced, removed };
 }
 
 // Saved values come back through the daemon, so they are compared without regard to key order.
