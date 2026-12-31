@@ -196,6 +196,19 @@ function installFakeGlab(bin) {
   return { NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"` };
 }
 
+async function withEnv(overrides, run) {
+  const saved = Object.fromEntries(Object.keys(overrides).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, overrides);
+  try {
+    await run();
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
 describe("runGlab", () => {
   test("hides token and host variables from glab so its per-host login applies", async () => {
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-gitlab-glab-"));
@@ -205,33 +218,49 @@ describe("runGlab", () => {
       GITLAB_HOST: "other.example.com",
       ...installFakeGlab(bin),
     };
-    const saved = Object.fromEntries(Object.keys(overrides).map((name) => [name, process.env[name]]));
-    Object.assign(process.env, overrides);
     try {
-      const result = await runGlab(["api", "user"], { input: "body" });
-      assert.deepEqual(JSON.parse(result.stdout.toString()), {
-        token: null,
-        host: null,
-        args: ["api", "user"],
-        input: "body",
+      await withEnv(overrides, async () => {
+        const result = await runGlab(["api", "user"], { input: "body" });
+        assert.deepEqual(JSON.parse(result.stdout.toString()), {
+          token: null,
+          host: null,
+          args: ["api", "user"],
+          input: "body",
+        });
       });
     } finally {
-      for (const [name, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
       fs.rmSync(bin, { recursive: true, force: true });
     }
   });
 
+  test(
+    "finds glab in its Windows install folder when it is not on the PATH",
+    { skip: process.platform !== "win32" },
+    async () => {
+      const localAppData = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-gitlab-localappdata-"));
+      const bin = path.join(localAppData, "Programs", "glab");
+      const empty = path.join(localAppData, "empty");
+      fs.mkdirSync(bin, { recursive: true });
+      fs.mkdirSync(empty);
+      try {
+        await withEnv({ PATH: empty, LOCALAPPDATA: localAppData, ...installFakeGlab(bin) }, async () => {
+          const result = await runGlab(["api", "user"], { input: "body" });
+          const { args, input } = JSON.parse(result.stdout.toString());
+          assert.deepEqual({ args, input }, { args: ["api", "user"], input: "body" });
+        });
+      } finally {
+        fs.rmSync(localAppData, { recursive: true, force: true });
+      }
+    },
+  );
+
   test("says so when glab is not installed", async () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-gitlab-nobin-"));
-    const savedPath = process.env.PATH;
-    process.env.PATH = empty;
     try {
-      await assert.rejects(runGlab(["api", "user"]), /glab is not installed/);
+      await withEnv({ PATH: empty, LOCALAPPDATA: empty }, () =>
+        assert.rejects(runGlab(["api", "user"]), /glab is not installed/),
+      );
     } finally {
-      process.env.PATH = savedPath;
       fs.rmSync(empty, { recursive: true, force: true });
     }
   });

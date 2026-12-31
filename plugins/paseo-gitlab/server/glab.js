@@ -12,11 +12,28 @@ const STRIPPED_ENV = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN", "GIT
 const NULL_BODY_STATUS = new Set([101, 204, 205, 304]);
 const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 
-export function runGlab(args, { input, signal } = {}) {
+function glabCommands() {
+  const localAppData = process.env.LOCALAPPDATA;
+  if (process.platform !== "win32" || !localAppData) return ["glab"];
+  return ["glab", join(localAppData, "Programs", "glab", "glab.exe")];
+}
+
+export async function runGlab(args, options) {
+  for (const command of glabCommands()) {
+    try {
+      return await spawnGlab(command, args, options);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  throw new Error("glab is not installed or not on the PATH of the Paseo daemon.");
+}
+
+function spawnGlab(command, args, { input, signal } = {}) {
   const env = { ...process.env, NO_COLOR: "1", GLAB_CHECK_UPDATE: "false" };
   for (const name of STRIPPED_ENV) delete env[name];
   return new Promise((resolve, reject) => {
-    const child = spawn("glab", args, {
+    const child = spawn(command, args, {
       env,
       signal: signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       stdio: ["pipe", "pipe", "pipe"],
@@ -34,13 +51,7 @@ export function runGlab(args, { input, signal } = {}) {
       stdout.push(chunk);
     });
     child.stderr.on("data", (chunk) => stderr.push(chunk));
-    child.on("error", (error) => {
-      if (error.code === "ENOENT") {
-        reject(new Error("glab is not installed or not on the PATH of the Paseo daemon."));
-        return;
-      }
-      reject(error);
-    });
+    child.on("error", reject);
     child.on("close", (code) => {
       resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr).toString("utf8") });
     });

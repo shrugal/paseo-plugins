@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Windows, glab is found in its default install folder when it is not on the daemon's `PATH`, for example because it was installed while Paseo was running.
 - **Resolve with agent** says what the agent does: rebase and push with `--force-with-lease`, not merge the target branch.
 - Images in descriptions and comments load with the account of the panel they are in.
 - A branch created from an issue shows in the issue's Branch row at once. The row read GitLab's branch list, which GitLab caches for 30 seconds, so it could keep offering "Create branch" for a branch that already existed.

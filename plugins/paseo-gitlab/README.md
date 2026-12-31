@@ -75,7 +75,8 @@ minute) and sends each request for those hosts through `glab api`, which adds gl
 credentials. The plugin stores no token for them. A GitLab you also added with a token keeps
 using its token. Settings shows which hosts glab is signed in to.
 
-glab must be on the `PATH` of the Paseo daemon. The plugin hides `GITLAB_TOKEN`,
+glab must be on the `PATH` of the Paseo daemon; on Windows, glab's default install folder
+(`%LOCALAPPDATA%\Programs\glab`) works too. The plugin hides `GITLAB_TOKEN`,
 `GITLAB_ACCESS_TOKEN`, `OAUTH_TOKEN`, `GITLAB_HOST` and `GL_HOST` from glab, so glab always uses
 its login for the host being called rather than one token for every host. Each request starts
 a glab process, which adds a few tens of milliseconds.
